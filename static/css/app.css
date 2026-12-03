@@ -101,6 +101,7 @@ footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 1re
 .messages li { padding: .6rem .9rem; border-radius: 7px; margin-bottom: .4rem; background: var(--surface-2); border-left: 4px solid var(--accent); }
 .messages li.error { border-color: var(--danger); } .messages li.success { border-color: var(--ok); }
 .messages li.warning { border-color: var(--focus); }
+.notice { padding: .6rem .9rem; border-radius: 7px; margin: 0 0 1rem; background: var(--surface-2); border-left: 4px solid var(--focus); }
 
 /* ---- формы ---- */
 form p { margin: 0 0 .9rem; }

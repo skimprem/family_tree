@@ -782,3 +782,75 @@ class TreePdfTests(Base):
                      "vendor/fonts/PTSerif-Regular.ttf", "vendor/fonts/PTSans-Bold.ttf"):
             self.assertContains(r, path)
             self.assertIsNotNone(finders.find(path), path)
+
+
+class SiblingWithoutParentsTests(Base):
+    def test_male_surname(self):
+        from .views import _male_surname
+        for f, m in (("Смирнова", "Смирнов"), ("Вяземская", "Вяземский"), ("Ильина", "Ильин"),
+                     ("Ким", "Ким"), ("Шевченко", "Шевченко"), ("", "")):
+            self.assertEqual(_male_surname(f), m)
+
+    def add_sibling(self, anchor, **data):
+        self.login(self.editor)
+        post = {"first_name": "Пётр", "gender": "M", "child_order": 0}
+        post.update(data)
+        return self.client.post(reverse("tree:person_new", args=["demo"]) + f"?rel=sibling&of={anchor.key}", post)
+
+    def test_button_and_notice_for_person_without_parents(self):
+        olga = Person.objects.get(family=self.family, key="olga-1958")
+        self.login(self.editor)
+        self.assertContains(self.client.get(olga.get_absolute_url()), "rel=sibling")
+        r = self.client.get(reverse("tree:person_new", args=["demo"]) + f"?rel=sibling&of={olga.key}")
+        self.assertContains(r, "отец без имени")
+        self.assertEqual(r.context["form"].initial["last_name"], "")  # пол нового человека заранее неизвестен
+        r = self.client.get(reverse("tree:person_new", args=["demo"]) + f"?rel=sibling&of={self.person.key}")
+        self.assertNotContains(r, "отец без имени")
+        fedor = Person.objects.get(family=self.family, key="fedor-1898")
+        r = self.client.get(reverse("tree:person_new", args=["demo"]) + f"?rel=sibling&of={fedor.key}")
+        self.assertEqual(r.context["form"].initial["last_name"], "Воронцов")
+
+    def test_placeholder_father_links_both(self):
+        olga = Person.objects.get(family=self.family, key="olga-1958")
+        n = Person.objects.count()
+        r = self.add_sibling(olga)
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(Person.objects.count(), n + 2)
+        olga.refresh_from_db()
+        petr = Person.objects.get(first_name="Пётр")
+        father = olga.father
+        self.assertEqual((father.first_name, father.last_name, father.gender), ("", "Смирнов", "M"))  # фамилия при рождении, не мужа
+        self.assertIn("автоматически", father.bio)
+        self.assertEqual(petr.father, father)
+        self.assertIn(petr, olga.siblings())
+        self.assertEqual(olga.mother, None)
+        # отца можно дополнить — братья и сёстры сохраняются
+        father.first_name, father.last_name = "Иван", "Смирнов"
+        father.save()
+        self.assertIn(olga, Person.objects.get(pk=petr.pk).siblings())
+
+    def test_chosen_parents_become_common(self):
+        olga = Person.objects.get(family=self.family, key="olga-1958")
+        dad = Person.objects.create(family=self.family, first_name="Иван", last_name="Смирнов", gender="M")
+        n = Person.objects.count()
+        self.add_sibling(olga, father=dad.pk)
+        olga.refresh_from_db()
+        self.assertEqual(Person.objects.count(), n + 1)
+        self.assertEqual(olga.father, dad)
+        self.assertEqual(Person.objects.get(first_name="Пётр").father, dad)
+
+    def test_chosen_parent_cannot_be_descendant(self):
+        olga = Person.objects.get(family=self.family, key="olga-1958")
+        r = self.add_sibling(olga, father=self.person.pk)  # сын Ольги
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "цикл")
+        olga.refresh_from_db()
+        self.assertIsNone(olga.father)
+        self.assertFalse(Person.objects.filter(first_name="Пётр").exists())
+
+    def test_sibling_with_parents_unchanged(self):
+        n = Person.objects.count()
+        sergey = Person.objects.get(key="sergey-1955")
+        self.add_sibling(self.person, father=sergey.pk, mother=self.person.mother_id)
+        self.assertEqual(Person.objects.count(), n + 1)
+        self.assertIn(self.person, Person.objects.get(first_name="Пётр").siblings())

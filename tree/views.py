@@ -93,7 +93,9 @@ def tree_json(request, slug):
     people = []
     for p in family.people.all().order_by(F("birth_sort").asc(nulls_last=True), "child_order", "pk"):
         people.append({
-            "id": p.pk, "key": p.key, "name": p.short_name, "surname": p.last_name or p.maiden_name,
+            "id": p.pk, "key": p.key, "name": p.short_name,
+            # без имени фамилия уже в name (short_name = full_name) — не повторяем её второй строкой
+            "surname": (p.last_name or p.maiden_name) if (p.first_name or p.middle_name) else "",
             "full": p.full_name, "g": p.gender, "years": p.lifespan, "living": p.is_living,
             # написание в оригинале — для переключателя на древе
             "oname": p.orig_short_name or None, "osurname": (p.orig_last_name or p.orig_maiden_name) or None,
@@ -276,21 +278,39 @@ def person_edit(request, slug, key=None):
     if anchor and not person:
         initial = _initial_for_relation(rel, anchor)
     form = PersonForm(request.POST or None, instance=person, initial=initial, family=family, user=request.user)
+    orphan_sibling = bool(anchor and not person and rel == "sibling" and not (anchor.father_id or anchor.mother_id))
+    if request.method == "POST" and form.is_valid() and orphan_sibling:
+        # выбранные родители станут и родителями anchor — нельзя выбрать его самого или его потомка
+        banned = {anchor.pk} | {p.pk for p in anchor.descendants()}
+        for field in ("father", "mother"):
+            parent = form.cleaned_data.get(field)
+            if parent and parent.pk in banned:
+                form.add_error(field, f"Станет родителем и для «{anchor.full_name}» — получится цикл")
     if request.method == "POST" and form.is_valid():
+        placeholder = None
         with transaction.atomic():
             new = form.save(commit=False)
             if not new.pk:
                 new.created_by = request.user
             new.save()
-            if anchor and not person:
+            if orphan_sibling:
+                placeholder = _link_siblings(anchor, new, request.user)
+            elif anchor and not person:
                 _attach_relation(rel, anchor, new)
             log(family, request.user, "изменил(а)" if person else "добавил(а)", new)
-        messages.success(request, "Сохранено")
+            if placeholder:
+                log(family, request.user, "добавил(а) неизвестного отца для", anchor)
+        if placeholder:
+            messages.success(request, f"Сохранено. Чтобы связать братьев и сестёр, добавлен их отец без имени — "
+                                      f"его карточку можно дополнить, когда что-то станет известно.")
+        else:
+            messages.success(request, "Сохранено")
         if "add_another" in request.POST:
             return redirect(reverse("tree:person_new", args=[slug]) + f"?rel=child&of={new.key}")
         return redirect(new)
     return render(request, "tree/person_form.html", {
         "form": form, "person": person, "anchor": anchor, "rel_label": RELATIONS.get(rel), "rel": rel,
+        "orphan_sibling": orphan_sibling,
     })
 
 
@@ -312,10 +332,43 @@ def _initial_for_relation(rel, anchor):
         return data
     if rel == "sibling":
         return {"father": anchor.father_id, "mother": anchor.mother_id,
-                "last_name": anchor.father.last_name if anchor.father else ""}
+                "last_name": anchor.father.last_name if anchor.father else
+                             (_family_surname(anchor) if anchor.gender == "M" else "")}
     if rel == "partner":
         return {"gender": {"M": "F", "F": "M"}.get(anchor.gender, "U")}
     return {}
+
+
+def _family_surname(person):
+    """Фамилия, с которой человек родился: фамилия при рождении, у мужчины — обычная.
+    У женщины без «фамилии при рождении» нынешняя фамилия может быть фамилией мужа — не берём."""
+    return person.maiden_name or (person.last_name if person.gender != "F" else "")
+
+
+def _male_surname(name):
+    """Мужская форма русской фамилии: Смирнова → Смирнов, Вяземская → Вяземский; прочие — как есть."""
+    if name.endswith(("ская", "цкая")):
+        return name[:-2] + "ий"
+    if name.endswith(("ова", "ева", "ёва", "ина", "ына")):
+        return name[:-1]
+    return name
+
+
+def _link_siblings(anchor, new, user):
+    """Брат/сестра для человека без родителей: общие родители — выбранные в форме или неизвестный отец."""
+    if new.father_id or new.mother_id:
+        anchor.father_id, anchor.mother_id = new.father_id, new.mother_id
+        anchor.save(update_fields=["father", "mother"])
+        return None
+    father = Person(family=anchor.family, gender="M", last_name=_male_surname(_family_surname(anchor) or _family_surname(new)),
+                    created_by=user,
+                    bio=f"Добавлен автоматически, чтобы связать братьев и сестёр: {anchor.full_name} и "
+                        f"{new.full_name}. Имя пока неизвестно — заполните, когда станет известно.")
+    father.save()
+    anchor.father = new.father = father
+    anchor.save(update_fields=["father"])
+    new.save(update_fields=["father"])
+    return father
 
 
 def _attach_relation(rel, anchor, new):

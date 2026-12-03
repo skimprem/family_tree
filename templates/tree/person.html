@@ -61,7 +61,7 @@
     </div>
     <div class="relgroup"><h3>Братья и сёстры</h3>
       {% for s in siblings %}{% person_chip s %}{% empty %}<span class="muted">не указаны</span>{% endfor %}
-      {% if can_edit and person.father or can_edit and person.mother %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}?rel=sibling&of={{ person.key }}">＋ брат / сестра</a>{% endif %}
+      {% if can_edit %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}?rel=sibling&of={{ person.key }}">＋ брат / сестра</a>{% endif %}
     </div>
   </div>
   <div class="card">
