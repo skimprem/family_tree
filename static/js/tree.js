@@ -289,7 +289,9 @@
   }
 
   // ---------- общий рендер ----------
-  function render(fit) {
+  let centerTimer = null;
+  function render(fit, anchor) {
+    clearTimeout(centerTimer);
     linksG.replaceChildren();
     cardsG.replaceChildren();
     if (!state.focus) return;
@@ -309,7 +311,22 @@
     url.searchParams.set("view", state.view);
     history.replaceState(null, "", url);
     showPanel(p);
-    if (fit) fitView(false); else centerOn(state.focus, true);
+    if (fit) fitView(false);
+    else if (anchor && state.view !== "fan" && keepUnder(state.focus, anchor)) {
+      // карточка осталась под курсором — сдвигаем к центру чуть позже (успеет второй клик)
+      centerTimer = setTimeout(() => centerOn(state.focus, true), 320);
+    } else centerOn(state.focus, true);
+  }
+  // Поставить карточку человека в ту же точку экрана, где был клик
+  function keepUnder(id, anchor) {
+    const card = cardsG.querySelector(`.pcard[data-id="${id}"]`);
+    if (!card) return false;
+    const m = /translate\(([-\d.]+),([-\d.]+)\)/.exec(card.getAttribute("transform"));
+    const r = wrap.getBoundingClientRect();
+    state.t.x = anchor.x - r.left - (+m[1] + W / 2) * state.t.k;
+    state.t.y = anchor.y - r.top - (+m[2] + H / 2) * state.t.k;
+    apply(false);
+    return true;
   }
 
   function showPanel(p) {
@@ -371,12 +388,14 @@
   wrap.addEventListener("pointerdown", (e) => {
     if (e.target.closest(".tree-zoom, .tree-panel")) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    wrap.setPointerCapture(e.pointerId);
+    // Указатель захватываем только когда начнётся перетаскивание: захват сразу
+    // перенаправил бы click на контейнер, и клик по карточке не доходил бы до неё.
     moved = false;
     if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, tx: state.t.x, ty: state.t.y };
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: state.t.k };
+      for (const id of pointers.keys()) wrap.setPointerCapture(id);
       drag = null;
     }
   });
@@ -390,7 +409,12 @@
       moved = true;
     } else if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.abs(dx) + Math.abs(dy) > 4) { moved = true; wrap.classList.add("dragging"); }
+      if (!moved && Math.abs(dx) + Math.abs(dy) > 4) {
+        moved = true;
+        wrap.classList.add("dragging");
+        wrap.setPointerCapture(e.pointerId);
+      }
+      if (!moved) return;
       state.t.x = drag.tx + dx; state.t.y = drag.ty + dy;
       apply(false);
     }
@@ -408,7 +432,9 @@
     zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
 
-  // клик по карточке — сделать центром
+  // Клик по карточке — сделать человека центром; второй клик по нему же в течение 0,5 с — открыть профиль.
+  // Штатный dblclick не годится: после первого клика древо перестраивается и карточка уезжает к центру.
+  let lastClick = { id: null, t: 0 };
   svg.addEventListener("click", (e) => {
     if (moved) return;
     const go = e.target.closest("[data-go]");
@@ -416,13 +442,16 @@
     if (!card) return;
     const id = Number(go ? go.dataset.go : card.dataset.id);
     if (!state.people.has(id)) return;
+    const now = Date.now();
+    if (!go && lastClick.id === id && now - lastClick.t < 500) {
+      location.href = state.people.get(id).url;
+      return;
+    }
+    lastClick = { id, t: now };
     if (id === state.focus && !go) return showPanel(state.people.get(id));
+    const r = card.getBoundingClientRect();
     state.focus = id;
-    render(false);
-  });
-  svg.addEventListener("dblclick", (e) => {
-    const card = e.target.closest("[data-id]");
-    if (card) location.href = state.people.get(Number(card.dataset.id)).url;
+    render(false, go ? null : { x: r.left + r.width / 2, y: r.top + r.height / 2 });
   });
   svg.addEventListener("keydown", (e) => {
     const card = e.target.closest("[data-id]");
