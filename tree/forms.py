@@ -5,7 +5,8 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import ROLE_CHOICES, Comment, Family, Invitation, Membership, Partnership, Person, Photo, make_slug
+from .models import (ROLE_CHOICES, Comment, Family, Invitation, Membership, Partnership, Person, Photo, Place,
+                     make_slug)
 
 DATE_HELP = "Например: 1890, 05.1890, 12.05.1890, ок. 1890, до 1917, 1890-1895"
 
@@ -13,6 +14,57 @@ DATE_HELP = "Например: 1890, 05.1890, 12.05.1890, ок. 1890, до 1917,
 class PersonChoiceField(forms.ModelChoiceField):
     def label_from_instance(self, p):
         return f"{p.full_name}{' (' + p.lifespan + ')' if p.lifespan else ''}"
+
+
+class PlaceField(forms.CharField):
+    """Место текстом с подсказками из справочника семьи (<datalist id="places-list">).
+
+    Известное название (или «название, уточнение») выбирает место из справочника,
+    новое — создаёт его при сохранении формы.
+    """
+
+    def __init__(self, label, **kwargs):
+        super().__init__(label=label, max_length=300, required=False, **kwargs)
+        self.widget.attrs.update({"list": "places-list", "autocomplete": "off",
+                                  "placeholder": "Начните вводить…"})
+
+
+class PlacesMixin:
+    """Для форм с полями-местами: показ подписи, разбор текста, создание новых мест при save()."""
+
+    place_fields = ()
+
+    def init_places(self, family):
+        self.family = family
+        self.place_labels = sorted(family.places.values_list("name", "region"), key=lambda x: x[0].lower())
+        self.place_labels = [f"{n}, {r}" if r else n for n, r in self.place_labels]
+        for name in self.place_fields:
+            place = getattr(self.instance, name, None) if getattr(self, "instance", None) else None
+            if place and not self.is_bound:
+                self.initial[name] = place.label
+
+    def clean_place(self, name):
+        text = self.cleaned_data.get(name, "")
+        if not text:
+            return None
+        found = Place.resolve(self.family, text, create=False)
+        if found:
+            return found
+        title, _, region = text.partition(", ")
+        return Place(family=self.family, name=title.strip()[:200], region=region.strip()[:200])
+
+    def save_places(self, obj):
+        """Сохранить новые места (одно и то же название в нескольких полях — одно место)."""
+        new = {}
+        for name in self.place_fields:
+            place = self.cleaned_data.get(name)
+            if place is not None and place.pk is None:
+                label = place.label.lower()
+                if label not in new:
+                    place.save()
+                    new[label] = place
+                place = new[label]
+            setattr(obj, name, place)
 
 
 class FamilyForm(forms.ModelForm):
@@ -42,11 +94,17 @@ class FamilySettingsForm(FamilyForm):
         self.fields["root_person"].queryset = self.instance.people.all()
 
 
-class PersonForm(forms.ModelForm):
+class PersonForm(PlacesMixin, forms.ModelForm):
+    place_fields = ("birth_place", "death_place", "burial_place")
+    birth_place = PlaceField("Место рождения")
+    death_place = PlaceField("Место смерти")
+    burial_place = PlaceField("Место захоронения")
+
     class Meta:
         model = Person
         fields = ["last_name", "first_name", "middle_name", "maiden_name", "gender",
-                  "birth_date", "birth_place", "is_living", "death_date", "death_place", "burial_place",
+                  "orig_lang", "orig_last_name", "orig_first_name", "orig_middle_name", "orig_maiden_name",
+                  "birth_date", "is_living", "death_date",
                   "occupation", "father", "mother", "child_order", "bio", "linked_person", "key"]
         field_classes = {"father": PersonChoiceField, "mother": PersonChoiceField,
                          "linked_person": PersonChoiceField}
@@ -55,6 +113,7 @@ class PersonForm(forms.ModelForm):
     def __init__(self, *args, family, user, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance.family = family
+        self.init_places(family)
         people = family.people.exclude(pk=self.instance.pk) if self.instance.pk else family.people.all()
         self.fields["father"].queryset = people.exclude(gender="F")
         self.fields["mother"].queryset = people.exclude(gender="M")
@@ -75,14 +134,37 @@ class PersonForm(forms.ModelForm):
             raise forms.ValidationError("Такой ключ уже есть в семье")
         return key
 
+    def clean_birth_place(self):
+        return self.clean_place("birth_place")
+
+    def clean_death_place(self):
+        return self.clean_place("death_place")
+
+    def clean_burial_place(self):
+        return self.clean_place("burial_place")
+
     def clean(self):
         data = super().clean()
-        if not any(data.get(f) for f in ("last_name", "first_name", "maiden_name")):
+        if not any(data.get(f) for f in ("last_name", "first_name", "maiden_name", "orig_last_name",
+                                         "orig_first_name")):
             raise forms.ValidationError("Укажите хотя бы имя или фамилию")
+        if any(data.get(f) for f in ("orig_last_name", "orig_first_name", "orig_middle_name", "orig_maiden_name")) \
+                and not data.get("orig_lang"):
+            self.add_error("orig_lang", "Укажите язык оригинального написания")
         return data
 
+    def save(self, commit=True):
+        person = super().save(commit=False)
+        self.save_places(person)
+        if commit:
+            person.save()
+        return person
 
-class PartnershipForm(forms.ModelForm):
+
+class PartnershipForm(PlacesMixin, forms.ModelForm):
+    place_fields = ("start_place",)
+    start_place = PlaceField("Место")
+
     class Meta:
         model = Partnership
         fields = ["person2", "kind", "start_date", "start_place", "end_date", "divorced", "note", "order"]
@@ -93,6 +175,7 @@ class PartnershipForm(forms.ModelForm):
     def __init__(self, *args, person, **kwargs):
         super().__init__(*args, **kwargs)
         self.person = person
+        self.init_places(person.family)
         self.fields["person2"].queryset = person.family.people.exclude(pk=person.pk)
         self.fields["start_date"].help_text = self.fields["end_date"].help_text = DATE_HELP
         if self.instance.pk:
@@ -105,8 +188,12 @@ class PartnershipForm(forms.ModelForm):
             raise forms.ValidationError("Такой союз уже есть")
         return other
 
+    def clean_start_place(self):
+        return self.clean_place("start_place")
+
     def save(self, commit=True):
         union = super().save(commit=False)
+        self.save_places(union)
         other = self.cleaned_data["person2"]
         if union.pk and union.person2_id == self.person.pk:
             union.person1 = other
@@ -131,14 +218,22 @@ class MultipleFileField(forms.FileField):
         return [single(data, initial)] if data else single(data, initial)
 
 
-class PhotoUploadForm(forms.Form):
+class PhotoUploadForm(PlacesMixin, forms.Form):
+    place_fields = ("place",)
     files = MultipleFileField(label="Файлы", widget=MultipleFileInput(attrs={"multiple": True, "accept": "image/*"}))
     kind = forms.ChoiceField(label="Тип", choices=Photo.KIND_CHOICES, initial="photo")
     title = forms.CharField(label="Название", max_length=200, required=False,
                             help_text="Для нескольких файлов — общее, к нему добавится номер")
     date = forms.CharField(label="Дата", max_length=40, required=False, help_text=DATE_HELP)
-    place = forms.CharField(label="Место", max_length=200, required=False)
+    place = PlaceField("Место")
     source = forms.CharField(label="Источник / где хранится оригинал", max_length=300, required=False)
+
+    def __init__(self, *args, family, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.init_places(family)
+
+    def clean_place(self, name="place"):
+        return PlacesMixin.clean_place(self, name)
 
     def clean_date(self):
         from .models import validate_fuzzy_date
@@ -164,7 +259,10 @@ class PhotoUploadForm(forms.Form):
         return files
 
 
-class PhotoForm(forms.ModelForm):
+class PhotoForm(PlacesMixin, forms.ModelForm):
+    place_fields = ("place",)
+    place = PlaceField("Место")
+
     class Meta:
         model = Photo
         fields = ["kind", "title", "date", "place", "source", "description"]
@@ -172,7 +270,18 @@ class PhotoForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.init_places(self.instance.family)
         self.fields["date"].help_text = DATE_HELP
+
+    def clean_place(self, name="place"):
+        return PlacesMixin.clean_place(self, name)
+
+    def save(self, commit=True):
+        photo = super().save(commit=False)
+        self.save_places(photo)
+        if commit:
+            photo.save()
+        return photo
 
 
 class CommentForm(forms.ModelForm):
@@ -231,3 +340,37 @@ class YamlForm(forms.Form):
     text = forms.CharField(label="YAML", required=False, widget=forms.Textarea(attrs={"rows": 30, "spellcheck": "false"}))
     upload = forms.FileField(label="или файл .yaml / .zip (с фотографиями)", required=False)
     prune = forms.BooleanField(label="Удалить людей и союзы, которых нет в файле", required=False)
+
+
+class PlaceForm(forms.ModelForm):
+    merge_into = forms.ModelChoiceField(
+        label="Объединить с другим местом", required=False, queryset=Place.objects.none(),
+        help_text="Если это дубликат: все ссылки перейдут на выбранное место, а названия сохранятся в «других названиях»")
+
+    class Meta:
+        model = Place
+        fields = ["name", "region", "orig_lang", "orig_name", "other_names", "note", "key"]
+        widgets = {"other_names": forms.Textarea(attrs={"rows": 3}), "note": forms.Textarea(attrs={"rows": 4})}
+
+    def __init__(self, *args, family, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instance.family = family
+        self.fields["key"].required = False
+        self.fields["key"].help_text = "Заполняется автоматически; латиница, используется в ссылках и YAML"
+        if self.instance.pk:
+            self.fields["merge_into"].queryset = family.places.exclude(pk=self.instance.pk)
+            self.fields["merge_into"].label_from_instance = lambda p: p.label
+        else:
+            del self.fields["merge_into"]
+
+    def clean_key(self):
+        key = self.cleaned_data.get("key")
+        if key and Place.objects.filter(family=self.instance.family, key=key).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("Такой ключ уже есть")
+        return key
+
+    def clean(self):
+        data = super().clean()
+        if data.get("orig_name") and not data.get("orig_lang"):
+            self.add_error("orig_lang", "Укажите язык названия в оригинале")
+        return data

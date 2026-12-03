@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.http import http_date
@@ -14,7 +15,7 @@ from django.views.decorators.http import require_POST
 from . import images
 from .access import get_family
 from .forms import CommentForm, PhotoForm, PhotoUploadForm
-from .models import Person, Photo, PhotoTag, log
+from .models import Person, Photo, PhotoTag, log, normalize
 
 
 def _send(request, path: Path, content_type=None):
@@ -66,7 +67,7 @@ def avatar(request, person_pk, photo_pk):
 
 def gallery(request, slug):
     family = get_family(request, slug)
-    qs = family.photos.all()
+    qs = family.photos.select_related("place")
     kind = request.GET.get("kind")
     if kind in dict(Photo.KIND_CHOICES):
         qs = qs.filter(kind=kind)
@@ -77,7 +78,7 @@ def gallery(request, slug):
         qs = qs.filter(tags__isnull=True)
     q = request.GET.get("q", "").strip()
     if q:
-        qs = qs.filter(title__icontains=q) | qs.filter(place__icontains=q)
+        qs = qs.filter(Q(title__icontains=q) | Q(place__search_text__contains=normalize(q)))
     page = Paginator(qs.distinct(), 48).get_page(request.GET.get("page"))
     return render(request, "tree/gallery.html", {"page": page, "kind": kind, "person": person, "q": q,
                                                  "kinds": Photo.KIND_CHOICES})
@@ -86,11 +87,13 @@ def gallery(request, slug):
 def photo_upload(request, slug):
     family = get_family(request, slug, "edit")
     person = family.people.filter(key=request.GET.get("person") or request.POST.get("person")).first()
-    form = PhotoUploadForm(request.POST or None, request.FILES or None)
+    form = PhotoUploadForm(request.POST or None, request.FILES or None, family=family)
     if request.method == "POST" and form.is_valid():
         d = form.cleaned_data
         created = []
         with transaction.atomic():
+            if d["place"] is not None and d["place"].pk is None:
+                d["place"].save()
             for i, f in enumerate(d["files"], 1):
                 title = d["title"]
                 if title and len(d["files"]) > 1:
@@ -118,7 +121,7 @@ def photo_upload(request, slug):
 
 def photo_detail(request, slug, pk):
     family = get_family(request, slug)
-    photo = get_object_or_404(Photo, family=family, pk=pk)
+    photo = get_object_or_404(Photo.objects.select_related("place"), family=family, pk=pk)
     tags = list(photo.tags.select_related("person"))
     ids = list(family.photos.values_list("pk", flat=True))
     idx = ids.index(photo.pk)

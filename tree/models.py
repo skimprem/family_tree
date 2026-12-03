@@ -1,3 +1,4 @@
+import re
 import secrets
 import uuid
 
@@ -124,6 +125,114 @@ class Invitation(models.Model):
         return self.uses < self.max_uses and self.expires_at > timezone.now()
 
 
+LANGUAGES = [
+    ("uk", "украинский"), ("be", "белорусский"), ("pl", "польский"), ("yi", "идиш"), ("he", "иврит"),
+    ("de", "немецкий"), ("lt", "литовский"), ("lv", "латышский"), ("et", "эстонский"), ("ro", "румынский"),
+    ("cs", "чешский"), ("sk", "словацкий"), ("hu", "венгерский"), ("fi", "финский"), ("ka", "грузинский"),
+    ("hy", "армянский"), ("tt", "татарский"), ("kk", "казахский"), ("en", "английский"), ("fr", "французский"),
+    ("la", "латынь"), ("cu", "церковнославянский"),
+]
+LANG_SHORT = {"uk": "укр.", "be": "бел.", "pl": "пол.", "yi": "идиш", "he": "иврит", "de": "нем.", "lt": "лит.",
+              "lv": "латыш.", "et": "эст.", "ro": "рум.", "cs": "чеш.", "sk": "словац.", "hu": "венг.", "fi": "фин.",
+              "ka": "груз.", "hy": "арм.", "tt": "тат.", "kk": "каз.", "en": "англ.", "fr": "фр.", "la": "лат.",
+              "cu": "церк.-слав."}
+
+
+def normalize(text):
+    """Для поиска: нижний регистр, ё → е, без апострофов (украинское «ʼ»)."""
+    return str(text or "").lower().translate(str.maketrans({"ё": "е", "ʼ": "", "'": "", "’": ""}))
+
+
+class Place(models.Model):
+    """Место из справочника семьи: вводится один раз со всеми названиями."""
+
+    family = models.ForeignKey(Family, on_delete=models.CASCADE, related_name="places")
+    key = models.SlugField("Ключ", max_length=80, help_text="Постоянный идентификатор (для YAML и ссылок)")
+    name = models.CharField("Название", max_length=200, help_text="Как пишем по-русски сейчас")
+    orig_lang = models.CharField("Язык оригинала", max_length=5, choices=LANGUAGES, blank=True)
+    orig_name = models.CharField("Название в оригинале", max_length=200, blank=True)
+    region = models.CharField("Уточнение", max_length=200, blank=True,
+                              help_text="Область / губерния / страна — чтобы отличать одноимённые сёла")
+    other_names = models.TextField("Прежние и другие названия", blank=True,
+                                   help_text="По одному в строке, например: Екатеринослав (до 1926)")
+    note = models.TextField("Заметка", blank=True, help_text="Поддерживается Markdown")
+    search_text = models.TextField(editable=False, blank=True)
+
+    class Meta:
+        verbose_name = "место"
+        verbose_name_plural = "места"
+        ordering = ["name", "region"]
+        constraints = [models.UniqueConstraint(fields=["family", "key"], name="uniq_place_key")]
+
+    def __str__(self):
+        return self.label
+
+    def get_absolute_url(self):
+        return reverse("tree:place", args=[self.family.slug, self.key])
+
+    @property
+    def label(self):
+        """Однозначная подпись для выбора: «Ольховка, Тверская губ.»."""
+        return f"{self.name}, {self.region}" if self.region else self.name
+
+    @property
+    def display(self):
+        """«Днепр (Дніпро)» — как показывать в тексте."""
+        if self.orig_name and self.orig_name != self.name:
+            return f"{self.name} ({self.orig_name})"
+        return self.name
+
+    @property
+    def other_names_list(self):
+        return [line.strip() for line in self.other_names.splitlines() if line.strip()]
+
+    def save(self, *args, **kwargs):
+        if not self.key:
+            base, n = make_slug(self.name, "place"), 2
+            key = base
+            while Place.objects.filter(family_id=self.family_id, key=key).exclude(pk=self.pk).exists():
+                key, n = f"{base}-{n}", n + 1
+            self.key = key
+        self.search_text = normalize(" ".join([self.name, self.orig_name, self.region, self.other_names]))
+        super().save(*args, **kwargs)
+        # имена мест входят в поиск людей
+        for person in Person.objects.filter(
+                models.Q(birth_place=self) | models.Q(death_place=self) | models.Q(burial_place=self)):
+            Person.objects.filter(pk=person.pk).update(search_text=person.build_search_text())
+
+    @classmethod
+    def resolve(cls, family, text, create=True):
+        """Найти место по подписи, ключу или названию; если нет — создать (create=True)."""
+        text = re.sub(r"\s+", " ", str(text or "")).strip()
+        if not text:
+            return None
+        places = list(family.places.all())
+        for match in (lambda p: p.label.lower() == text.lower(),
+                      lambda p: p.key == text,
+                      lambda p: p.name.lower() == text.lower(),
+                      lambda p: p.orig_name and p.orig_name.lower() == text.lower()):
+            found = [p for p in places if match(p)]
+            if len(found) >= 1:
+                return found[0]
+        if not create:
+            return None
+        name, _, region = text.partition(", ")
+        return cls.objects.create(family=family, name=name.strip(), region=region.strip())
+
+    def merge_into(self, other):
+        """Перенести все ссылки на other и удалить себя (дубликаты в справочнике)."""
+        for field in ("birth_place", "death_place", "burial_place"):
+            Person.objects.filter(**{field: self}).update(**{field: other})
+        Partnership.objects.filter(start_place=self).update(start_place=other)
+        Photo.objects.filter(place=self).update(place=other)
+        extra = [n for n in [self.name, self.orig_name, *self.other_names_list]
+                 if n and n not in (other.name, other.orig_name) and n not in other.other_names_list]
+        if extra:
+            other.other_names = "\n".join(other.other_names_list + extra)
+        self.delete()
+        other.save()
+
+
 class Person(models.Model):
     GENDER_CHOICES = [("M", "Мужской"), ("F", "Женский"), ("U", "Неизвестно")]
 
@@ -135,13 +244,21 @@ class Person(models.Model):
     middle_name = models.CharField("Отчество", max_length=100, blank=True)
     maiden_name = models.CharField("Фамилия при рождении", max_length=100, blank=True,
                                    help_text="Если менялась (например, девичья)")
+    orig_lang = models.CharField("Язык оригинала", max_length=5, choices=LANGUAGES, blank=True)
+    orig_last_name = models.CharField("Фамилия в оригинале", max_length=100, blank=True)
+    orig_first_name = models.CharField("Имя в оригинале", max_length=100, blank=True)
+    orig_middle_name = models.CharField("Отчество в оригинале", max_length=100, blank=True)
+    orig_maiden_name = models.CharField("Фамилия при рождении в оригинале", max_length=100, blank=True)
     gender = models.CharField("Пол", max_length=1, choices=GENDER_CHOICES, default="U")
     birth_date = models.CharField("Дата рождения", max_length=40, blank=True, validators=[validate_fuzzy_date])
-    birth_place = models.CharField("Место рождения", max_length=200, blank=True)
+    birth_place = models.ForeignKey(Place, verbose_name="Место рождения", null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name="born")
     is_living = models.BooleanField("Жив(а)", default=False)
     death_date = models.CharField("Дата смерти", max_length=40, blank=True, validators=[validate_fuzzy_date])
-    death_place = models.CharField("Место смерти", max_length=200, blank=True)
-    burial_place = models.CharField("Место захоронения", max_length=200, blank=True)
+    death_place = models.ForeignKey(Place, verbose_name="Место смерти", null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name="died")
+    burial_place = models.ForeignKey(Place, verbose_name="Место захоронения", null=True, blank=True,
+                                     on_delete=models.SET_NULL, related_name="buried")
     occupation = models.CharField("Род занятий", max_length=200, blank=True)
     bio = models.TextField("Биография", blank=True, help_text="Поддерживается Markdown")
     father = models.ForeignKey("self", verbose_name="Отец", null=True, blank=True,
@@ -179,6 +296,22 @@ class Person(models.Model):
         if self.maiden_name and self.maiden_name != self.last_name:
             last = f"{self.last_name} ({self.maiden_name})" if self.last_name else self.maiden_name
         return " ".join(p for p in (last, self.first_name, self.middle_name) if p)
+
+    @property
+    def orig_full_name(self):
+        """Имя в оригинале, «Сердюк (Коваль) Григорій Юхимович»; пусто, если не задано."""
+        last = self.orig_last_name
+        if self.orig_maiden_name and self.orig_maiden_name != self.orig_last_name:
+            last = f"{last} ({self.orig_maiden_name})" if last else self.orig_maiden_name
+        return " ".join(p for p in (last, self.orig_first_name, self.orig_middle_name) if p)
+
+    @property
+    def orig_short_name(self):
+        return " ".join(p for p in (self.orig_first_name, self.orig_middle_name) if p)
+
+    @property
+    def orig_lang_short(self):
+        return LANG_SHORT.get(self.orig_lang, self.orig_lang)
 
     @property
     def short_name(self):
@@ -247,10 +380,15 @@ class Person(models.Model):
             self.key = key
         b = self.birth
         self.birth_sort = b.sort_key if b else None
-        self.search_text = " ".join(
-            [self.last_name, self.first_name, self.middle_name, self.maiden_name, self.birth_place,
-             self.occupation]).lower().replace("ё", "е")
+        self.search_text = self.build_search_text()
         super().save(*args, **kwargs)
+
+    def build_search_text(self):
+        places = [p for p in (self.birth_place, self.death_place, self.burial_place) if p]
+        return normalize(" ".join(
+            [self.last_name, self.first_name, self.middle_name, self.maiden_name, self.orig_last_name,
+             self.orig_first_name, self.orig_middle_name, self.orig_maiden_name, self.occupation]
+            + [p.search_text for p in places]))
 
     # --- родство ---
     def parents(self):
@@ -297,7 +435,8 @@ class Partnership(models.Model):
     kind = models.CharField("Тип", max_length=10, choices=KIND_CHOICES, default="marriage")
     start_date = models.CharField("Дата начала (свадьбы)", max_length=40, blank=True,
                                   validators=[validate_fuzzy_date])
-    start_place = models.CharField("Место", max_length=200, blank=True)
+    start_place = models.ForeignKey(Place, verbose_name="Место", null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name="unions")
     end_date = models.CharField("Дата окончания (развода)", max_length=40, blank=True,
                                 validators=[validate_fuzzy_date])
     divorced = models.BooleanField("Развод", default=False)
@@ -342,7 +481,8 @@ class Photo(models.Model):
     title = models.CharField("Название", max_length=200, blank=True)
     description = models.TextField("Описание", blank=True, help_text="Поддерживается Markdown")
     date = models.CharField("Дата снимка", max_length=40, blank=True, validators=[validate_fuzzy_date])
-    place = models.CharField("Место", max_length=200, blank=True)
+    place = models.ForeignKey(Place, verbose_name="Место", null=True, blank=True,
+                              on_delete=models.SET_NULL, related_name="photos")
     source = models.CharField("Источник / где хранится оригинал", max_length=300, blank=True)
     people = models.ManyToManyField(Person, through="PhotoTag", related_name="photos", blank=True)
     date_sort = models.IntegerField(null=True, editable=False, db_index=True)

@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% load static %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <h1>{% if place %}{{ place.name }}: редактирование{% else %}Новое место{% endif %}</h1>
+  <form method="post">{% csrf_token %}
+    {% if form.non_field_errors %}<ul class="errorlist">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+    <div class="form-grid">
+      <p>{{ form.name.label_tag }}{{ form.name }}<span class="helptext">{{ form.name.help_text }}</span>{{ form.name.errors }}</p>
+      <p>{{ form.region.label_tag }}{{ form.region }}<span class="helptext">{{ form.region.help_text }}</span>{{ form.region.errors }}</p>
+    </div>
+    <fieldset data-letters-scope><legend>В оригинале</legend><div class="form-grid">
+      <p>{{ form.orig_lang.label_tag }}{{ form.orig_lang }}{{ form.orig_lang.errors }}</p>
+      <p>{{ form.orig_name.label_tag }}{{ form.orig_name }}{{ form.orig_name.errors }}</p>
+      <p class="full letters" data-letters-for="{{ form.orig_lang.id_for_label }}" hidden></p>
+    </div></fieldset>
+    <p>{{ form.other_names.label_tag }}{{ form.other_names }}<span class="helptext">{{ form.other_names.help_text }}</span>{{ form.other_names.errors }}</p>
+    <p>{{ form.note.label_tag }}{{ form.note }}<span class="helptext">{{ form.note.help_text }}</span></p>
+    <details{% if form.key.errors %} open{% endif %}><summary class="muted" style="cursor:pointer;margin-bottom:.6rem">Дополнительно</summary>
+      <p>{{ form.key.label_tag }}{{ form.key }}<span class="helptext">{{ form.key.help_text }}</span>{{ form.key.errors }}</p>
+      {% if form.merge_into %}<p>{{ form.merge_into.label_tag }}{{ form.merge_into }}<span class="helptext">{{ form.merge_into.help_text }}</span>{{ form.merge_into.errors }}</p>{% endif %}
+    </details>
+    <div class="row" style="margin-top:1rem"><button class="btn primary">Сохранить</button>
+      <a class="btn" href="{% if place %}{{ place.get_absolute_url }}{% else %}{% url 'tree:places' family.slug %}{% endif %}">Отмена</a><div class="spacer"></div>
+      {% if place %}<button class="btn danger" name="delete" value="1" data-confirm="Удалить место из справочника? У людей и фото оно станет пустым.">Удалить</button>{% endif %}</div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/letters.js' %}"></script>{% endblock %}

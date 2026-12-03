@@ -11,6 +11,7 @@
   </div>
   <label class="small muted" style="margin:0">Предки <select id="gen-up">{% for n in "123456789" %}<option{% if n == "4" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
   <label class="small muted" style="margin:0">Потомки <select id="gen-down">{% for n in "123456789" %}<option{% if n == "3" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <div class="seg"><button id="orig-toggle" type="button" hidden title="Показывать имена так, как они написаны в документах (где заданы)">Аа в оригинале</button></div>
   <div class="search-box"><input type="search" id="tree-search" placeholder="Найти человека…" autocomplete="off"><div class="search-results" hidden></div></div>
   <div class="spacer"></div>
   {% if can_edit %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}">＋ Человек</a>{% endif %}

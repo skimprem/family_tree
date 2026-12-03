@@ -19,7 +19,7 @@
       <dl class="facts">
         <dt>Тип</dt><dd>{{ photo.get_kind_display }}</dd>
         {% if photo.date %}<dt>Дата</dt><dd>{{ photo.date_display }}</dd>{% endif %}
-        {% if photo.place %}<dt>Место</dt><dd>{{ photo.place }}</dd>{% endif %}
+        {% if photo.place %}<dt>Место</dt><dd>{{ photo.place|place_link }}</dd>{% endif %}
         {% if photo.source %}<dt>Источник</dt><dd>{{ photo.source }}</dd>{% endif %}
         <dt>Загрузил(а)</dt><dd>{{ photo.uploaded_by.name|default:"—" }}, {{ photo.uploaded_at|date:"j E Y" }}</dd>
         {% if photo.width %}<dt>Размер</dt><dd>{{ photo.width }}×{{ photo.height }}</dd>{% endif %}

@@ -7,14 +7,27 @@
       name: Семья Ивановых
       description: ...
       root: ivan-1950            # с кого открывается древо
+    places:                      # справочник мест; на него ссылаются по key (или по названию)
+      - key: dnipro
+        name: Днепр              # как пишем по-русски сейчас
+        region: Украина          # уточнение: область / губерния / страна
+        original: {lang: uk, name: Дніпро}
+        other_names: [Екатеринослав (до 1926), Днепропетровск (1926–2016)]
+        note:
     people:
       - key: ivan-1950           # постоянный ключ, на него ссылаются остальные записи
         last_name: Иванов
         first_name: Иван
         middle_name: Петрович
         maiden_name:
+        original:                # написание в оригинале (необязательно)
+          lang: uk               # uk / be / pl / yi / de / ... (см. tree.models.LANGUAGES)
+          last_name: Іванов
+          first_name: Іван
+          middle_name: Петрович
+          maiden_name:
         gender: M                # M / F / U
-        birth: {date: 12.05.1950, place: Тула}
+        birth: {date: 12.05.1950, place: dnipro}   # place: key из places или просто название
         death: {date: ок. 2010, place: Москва, burial: Ваганьковское кладбище}
         living: false
         occupation: инженер
@@ -47,6 +60,9 @@
         role: operator           # viewer / operator / owner
         person: anna-1985
 
+Место, которого нет в places и в справочнике семьи, создаётся автоматически по названию
+(«Тула» или «Ольховка, Тверская губ.» — после запятой уточнение).
+
 Загрузка «сливает» данные: записи с теми же ключами обновляются, новые создаются.
 С prune=True люди и союзы, которых нет в файле, удаляются (фото — никогда).
 """
@@ -62,11 +78,15 @@ from django.core.files import File
 from django.db import transaction
 
 from . import dates
-from .models import ROLE_LEVEL, Family, Membership, Partnership, Person, Photo, PhotoTag, log
+from .models import (LANGUAGES, ROLE_LEVEL, Family, Membership, Partnership, Person, Photo, PhotoTag, Place, log,
+                     make_slug)
 
 PERSON_TEXT = ["last_name", "first_name", "middle_name", "maiden_name", "occupation", "bio"]
 PERSON_KEYS = set(PERSON_TEXT) | {"key", "gender", "birth", "death", "living", "father", "mother", "child_order",
-                                  "avatar", "linked"}
+                                  "avatar", "linked", "original"}
+ORIG_KEYS = {"lang", "last_name", "first_name", "middle_name", "maiden_name"}
+PLACE_KEYS = {"key", "name", "region", "original", "other_names", "note"}
+LANG_CODES = {code for code, _ in LANGUAGES}
 EVENT_KEYS = {"date", "place", "burial"}
 UNION_KEYS = {"partners", "kind", "start", "end", "divorced", "note"}
 PHOTO_KEYS = {"key", "file", "kind", "title", "date", "place", "source", "description", "people"}
@@ -108,21 +128,31 @@ def _clean(d):
 
 # ---------------------------------------------------------------- выгрузка
 def export_data(family: Family, include_members=False) -> dict:
-    people = family.people.select_related("father", "mother", "avatar", "linked_person__family")
+    people = family.people.select_related("father", "mother", "avatar", "linked_person__family", "birth_place",
+                                          "death_place", "burial_place")
     data = {
         "family": _clean({"slug": family.slug, "name": family.name, "description": family.description,
                           "root": family.root_person.key if family.root_person else ""}),
+        "places": [],
         "people": [],
         "partnerships": [],
         "photos": [],
     }
+    for pl in family.places.all():
+        data["places"].append(_clean({
+            "key": pl.key, "name": pl.name, "region": pl.region,
+            "original": {"lang": pl.orig_lang, "name": pl.orig_name},
+            "other_names": pl.other_names_list, "note": pl.note,
+        }))
     for p in people.order_by("birth_sort", "pk"):
         data["people"].append(_clean({
             "key": p.key, "last_name": p.last_name, "first_name": p.first_name,
             "middle_name": p.middle_name, "maiden_name": p.maiden_name,
+            "original": {"lang": p.orig_lang, "last_name": p.orig_last_name, "first_name": p.orig_first_name,
+                         "middle_name": p.orig_middle_name, "maiden_name": p.orig_maiden_name},
             "gender": p.gender if p.gender != "U" else "",
-            "birth": {"date": p.birth_date, "place": p.birth_place},
-            "death": {"date": p.death_date, "place": p.death_place, "burial": p.burial_place},
+            "birth": {"date": p.birth_date, "place": _key(p.birth_place)},
+            "death": {"date": p.death_date, "place": _key(p.death_place), "burial": _key(p.burial_place)},
             "living": p.is_living, "occupation": p.occupation,
             "father": p.father.key if p.father else "", "mother": p.mother.key if p.mother else "",
             "child_order": p.child_order,
@@ -130,13 +160,13 @@ def export_data(family: Family, include_members=False) -> dict:
             "linked": f"{p.linked_person.family.slug}/{p.linked_person.key}" if p.linked_person else "",
             "bio": p.bio,
         }))
-    for u in family.partnerships.select_related("person1", "person2"):
+    for u in family.partnerships.select_related("person1", "person2", "start_place"):
         data["partnerships"].append(_clean({
             "partners": [u.person1.key, u.person2.key], "kind": u.kind if u.kind != "marriage" else "",
-            "start": {"date": u.start_date, "place": u.start_place}, "end": {"date": u.end_date},
+            "start": {"date": u.start_date, "place": _key(u.start_place)}, "end": {"date": u.end_date},
             "divorced": u.divorced, "note": u.note,
         }))
-    for ph in family.photos.prefetch_related("tags__person"):
+    for ph in family.photos.select_related("place").prefetch_related("tags__person"):
         tags = []
         for t in ph.tags.all():
             tags.append({"person": t.person.key, "x": round(t.x, 1), "y": round(t.y, 1)}
@@ -144,7 +174,7 @@ def export_data(family: Family, include_members=False) -> dict:
         ext = Path(ph.image.name).suffix.lower() or ".jpg"
         data["photos"].append(_clean({
             "key": ph.key, "file": f"photos/{ph.key}{ext}", "kind": ph.kind if ph.kind != "photo" else "",
-            "title": ph.title, "date": ph.date, "place": ph.place, "source": ph.source,
+            "title": ph.title, "date": ph.date, "place": _key(ph.place), "source": ph.source,
             "description": ph.description, "people": tags,
         }))
     if include_members:
@@ -153,6 +183,10 @@ def export_data(family: Family, include_members=False) -> dict:
             for m in family.memberships.select_related("user", "person")
         ]
     return {k: v for k, v in data.items() if v}
+
+
+def _key(place):
+    return place.key if place else ""
 
 
 def dump_yaml(data: dict) -> str:
@@ -194,6 +228,7 @@ class Report:
 
     def summary(self):
         names = {"people": "люди", "partnerships": "союзы", "photos": "фото", "members": "участники",
+                 "places": "места",
                  "families": "семьи", "family": "описание семьи"}
         parts = []
         for bucket, label in (("created", "создано"), ("updated", "обновлено"), ("deleted", "удалено")):
@@ -234,6 +269,21 @@ def _event(value, name, path, report):
     return {k: ("" if v is None else str(v)) for k, v in value.items()}
 
 
+def _original(value, allowed, path, report):
+    """original: {lang: uk, ...} -> словарь строк; язык проверяется по списку."""
+    if value in (None, ""):
+        return {}
+    if not isinstance(value, dict):
+        report.errors.append(f"{path}.original: ожидается словарь, например {{lang: uk, name: ...}}")
+        return {}
+    _unknown(value, allowed, f"{path}.original", report)
+    out = {k: _s(v) for k, v in value.items() if k in allowed}
+    if out.get("lang") and out["lang"] not in LANG_CODES:
+        report.errors.append(f"{path}.original.lang: «{out['lang']}» — неизвестный язык, допустимо: "
+                             + ", ".join(sorted(LANG_CODES)))
+    return out
+
+
 def _s(v):
     return "" if v is None else str(v).strip()
 
@@ -251,6 +301,30 @@ def validate(data, report: Report, family: Family | None):
         report.errors.append("family.slug: не указан адрес семьи")
     if family is not None and fam.get("slug") and fam["slug"] != family.slug:
         report.errors.append(f"family.slug: файл описывает «{fam['slug']}», а загружается в «{family.slug}»")
+
+    places, place_keys = [], set()
+    for i, pl in enumerate(_as_list(data, "places", report)):
+        path = f"places[{i}]"
+        if not isinstance(pl, dict) or not _s(pl.get("name")):
+            report.errors.append(f"{path}: нужен словарь с name")
+            continue
+        _unknown(pl, PLACE_KEYS, path, report)
+        key = _s(pl.get("key")) or make_slug(pl["name"], "place")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            report.errors.append(f"{path}.key: только латиница, цифры, - и _")
+        if key in place_keys:
+            report.errors.append(f"places[{key}]: ключ повторяется")
+        place_keys.add(key)
+        orig = _original(pl.get("original"), {"lang", "name"}, f"places[{key}]", report)
+        other = pl.get("other_names") or []
+        if isinstance(other, str):
+            other = [x for x in other.splitlines() if x.strip()]
+        if not isinstance(other, list):
+            report.errors.append(f"places[{key}].other_names: ожидается список")
+            other = []
+        places.append({"key": key, "name": _s(pl["name"]), "region": _s(pl.get("region")),
+                       "orig_lang": orig.get("lang", ""), "orig_name": orig.get("name", ""),
+                       "other_names": "\n".join(_s(x) for x in other if _s(x)), "note": _s(pl.get("note"))})
 
     people, keys = [], set()
     existing = set(family.people.values_list("key", flat=True)) if family else set()
@@ -276,7 +350,9 @@ def validate(data, report: Report, family: Family | None):
         gender = _s(p.get("gender")).upper() or "U"
         if gender not in GENDERS:
             report.errors.append(f"{path}.gender: «{gender}», допустимо M / F / U")
+        orig = _original(p.get("original"), ORIG_KEYS, path, report)
         item = {"key": key, "gender": gender, **{f: _s(p.get(f)) for f in PERSON_TEXT},
+                **{f"orig_{f}": orig.get(f, "") for f in ORIG_KEYS},
                 "birth": _event(p.get("birth"), "birth", path, report),
                 "death": _event(p.get("death"), "death", path, report),
                 "living": bool(p.get("living")), "father": _s(p.get("father")), "mother": _s(p.get("mother")),
@@ -392,7 +468,7 @@ def validate(data, report: Report, family: Family | None):
         report.errors.append(f"family.root: нет человека с ключом «{root}»")
     return {"family": {"slug": _s(fam.get("slug")), "name": _s(fam.get("name")),
                        "description": _s(fam.get("description")), "root": root},
-            "people": people, "partnerships": unions, "photos": photos, "members": members,
+            "places": places, "people": people, "partnerships": unions, "photos": photos, "members": members,
             "has_members": "members" in data}
 
 
@@ -519,6 +595,30 @@ def _apply(norm, report, user, family, files, prune):
     if fam_changes and not report.created.get("families"):
         _set(family, fam_changes, report, "family", False)
 
+    # 0) справочник мест
+    place_map = {p.key: p for p in family.places.all()}
+    for item in norm["places"]:
+        place = place_map.get(item["key"])
+        created = place is None
+        if created:
+            place = Place(family=family, key=item["key"])
+        _set(place, {k: item[k] for k in ("name", "region", "orig_lang", "orig_name", "other_names", "note")},
+             report, "places", created)
+        place_map[item["key"]] = place
+
+    def place_of(ref):
+        """key из справочника или название; неизвестное название создаёт место."""
+        if not ref:
+            return None
+        if ref in place_map:
+            return place_map[ref]
+        before = family.places.count()
+        place = Place.resolve(family, ref, create=True)
+        if family.places.count() > before:
+            report.count("created", "places")
+        place_map[place.key] = place
+        return place
+
     existing = {p.key: p for p in family.people.all()}
     touched = set()  # ключи людей, уже учтённых в отчёте как созданные/обновлённые
     # 1) люди без связей
@@ -528,9 +628,11 @@ def _apply(norm, report, user, family, files, prune):
         if created:
             person = Person(family=family, key=item["key"], created_by=user)
         values = {f: item[f] for f in PERSON_TEXT}
+        values.update({f"orig_{f}": item[f"orig_{f}"] for f in ORIG_KEYS})
         values.update(gender=item["gender"], birth_date=item["birth"].get("date", ""),
-                      birth_place=item["birth"].get("place", ""), death_date=item["death"].get("date", ""),
-                      death_place=item["death"].get("place", ""), burial_place=item["death"].get("burial", ""),
+                      birth_place=place_of(item["birth"].get("place")), death_date=item["death"].get("date", ""),
+                      death_place=place_of(item["death"].get("place")),
+                      burial_place=place_of(item["death"].get("burial")),
                       is_living=item["living"], child_order=item["child_order"])
         before = (dict(report.created), dict(report.updated))
         _set(person, values, report, "people", created)
@@ -543,7 +645,8 @@ def _apply(norm, report, user, family, files, prune):
     for item in norm["photos"]:
         photo = photos.get(item["key"])
         created = photo is None
-        values = {k: item[k] for k in ("kind", "title", "date", "place", "source", "description")}
+        values = {k: item[k] for k in ("kind", "title", "date", "source", "description")}
+        values["place"] = place_of(item["place"])
         if created:
             fh = _open_file(files, item["file"])
             if fh is None:
@@ -605,7 +708,7 @@ def _apply(norm, report, user, family, files, prune):
         if created:
             union = Partnership(family=family, person1=existing[item["a"]], person2=existing[item["b"]])
         _set(union, {"kind": item["kind"], "start_date": item["start"].get("date", ""),
-                     "start_place": item["start"].get("place", ""), "end_date": item["end"].get("date", ""),
+                     "start_place": place_of(item["start"].get("place")), "end_date": item["end"].get("date", ""),
                      "divorced": item["divorced"], "note": item["note"]}, report, "partnerships", created)
 
     # 5) участники

@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% load family_tags %}
+{% block title %}{{ place.name }} · {{ family.name }}{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="row"><div>
+    <h1 style="margin-bottom:.2rem">{{ place.name }}</h1>
+    {% if place.orig_name %}<div class="orig-name" lang="{{ place.orig_lang }}">{{ place.orig_name }} <span class="pill" title="{{ place.get_orig_lang_display }}">{{ place.orig_lang }}</span></div>{% endif %}
+    {% if place.region %}<div class="muted">{{ place.region }}</div>{% endif %}
+  </div><div class="spacer"></div>
+  {% if can_edit %}<a class="btn" href="{% url 'tree:place_edit' family.slug place.key %}">Изменить</a>{% endif %}
+  <a class="btn" href="{% url 'tree:places' family.slug %}">Все места</a></div>
+  {% if place.other_names_list %}<h3 style="margin-top:1rem">Другие и прежние названия</h3>
+    <ul class="place-names">{% for n in place.other_names_list %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if place.note %}<div class="bio" style="margin-top:1rem">{{ place.note|markdown }}</div>{% endif %}
+</div>
+<div class="grid two" style="margin-top:1rem">
+  <div class="card">
+    <div class="relgroup"><h3>Родились здесь</h3>{% for p in born %}{% person_chip p %}{% empty %}<span class="muted">—</span>{% endfor %}</div>
+    <div class="relgroup"><h3>Умерли здесь</h3>{% for p in died %}{% person_chip p %}{% empty %}<span class="muted">—</span>{% endfor %}</div>
+    <div class="relgroup"><h3>Похоронены здесь</h3>{% for p in buried %}{% person_chip p %}{% empty %}<span class="muted">—</span>{% endfor %}</div>
+    {% if unions %}<div class="relgroup"><h3>Свадьбы</h3>{% for u in unions %}<div class="small"><a href="{{ u.person1.get_absolute_url }}">{{ u.person1 }}</a> и <a href="{{ u.person2.get_absolute_url }}">{{ u.person2 }}</a>{% if u.start_date %}, {{ u.start_date }}{% endif %}</div>{% endfor %}</div>{% endif %}
+  </div>
+  <div class="card">
+    <h2>Фото и документы</h2>
+    {% if photos %}<div class="gallery">{% for ph in photos %}<a class="ph" href="{{ ph.get_absolute_url }}"><img src="{{ ph.url }}" alt="{{ ph }}" loading="lazy"><div class="cap">{{ ph.title }}<div class="muted">{{ ph.date_display }}</div></div></a>{% endfor %}</div>
+    {% else %}<p class="muted">Пока нет.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

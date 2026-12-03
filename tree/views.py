@@ -2,14 +2,15 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, F, Q
+from django.db.models.functions import Lower
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from .access import get_family
-from .forms import CommentForm, FamilyForm, PartnershipForm, PersonForm
-from .models import Activity, Comment, Family, Membership, Partnership, Person, log
+from .forms import CommentForm, FamilyForm, PartnershipForm, PersonForm, PlaceForm
+from .models import Activity, Comment, Family, Membership, Partnership, Person, Place, log, normalize
 
 
 def home(request):
@@ -93,6 +94,9 @@ def tree_json(request, slug):
         people.append({
             "id": p.pk, "key": p.key, "name": p.short_name, "surname": p.last_name or p.maiden_name,
             "full": p.full_name, "g": p.gender, "years": p.lifespan, "living": p.is_living,
+            # написание в оригинале — для переключателя на древе
+            "oname": p.orig_short_name or None, "osurname": (p.orig_last_name or p.orig_maiden_name) or None,
+            "ofull": p.orig_full_name or None,
             "f": p.father_id, "m": p.mother_id,
             "img": reverse("tree:avatar", args=[p.pk, p.avatar_id]) if p.avatar_id else None,
             "url": p.get_absolute_url(),
@@ -104,10 +108,10 @@ def tree_json(request, slug):
 
 def people_list(request, slug):
     family = get_family(request, slug)
-    qs = family.people.select_related("father", "mother")
+    qs = family.people.select_related("father", "mother", "birth_place")
     q = request.GET.get("q", "").strip()
     if q:
-        for word in q.lower().replace("ё", "е").split():
+        for word in normalize(q).split():
             qs = qs.filter(search_text__contains=word)
     sort = request.GET.get("sort", "name")
     qs = {"birth": qs.order_by(F("birth_sort").asc(nulls_last=True)),
@@ -122,8 +126,9 @@ def people_list(request, slug):
 
 def person_detail(request, slug, key):
     family = get_family(request, slug)
-    person = get_object_or_404(Person.objects.select_related("father", "mother", "avatar", "linked_person__family"),
-                               family=family, key=key)
+    person = get_object_or_404(
+        Person.objects.select_related("father", "mother", "avatar", "linked_person__family", "birth_place",
+                                      "death_place", "burial_place"), family=family, key=key)
     partnerships = []
     children = list(person.children().select_related("father", "mother"))
     used = set()
@@ -305,3 +310,53 @@ def activity(request, slug):
     page = Paginator(Activity.objects.filter(family=family).select_related("user"), 50).get_page(
         request.GET.get("page"))
     return render(request, "tree/activity.html", {"page": page})
+
+
+# ---------------------------------------------------------------- места
+def places(request, slug):
+    family = get_family(request, slug)
+    qs = family.places.annotate(
+        n_born=Count("born", distinct=True), n_died=Count("died", distinct=True),
+        n_buried=Count("buried", distinct=True), n_photos=Count("photos", distinct=True),
+        n_unions=Count("unions", distinct=True)).order_by(Lower("name"), Lower("region"))
+    q = request.GET.get("q", "").strip()
+    if q:
+        for word in normalize(q).split():
+            qs = qs.filter(search_text__contains=word)
+    return render(request, "tree/places.html", {"places": qs, "q": q})
+
+
+def place_detail(request, slug, key):
+    family = get_family(request, slug)
+    place = get_object_or_404(Place, family=family, key=key)
+    by_year = F("birth_sort").asc(nulls_last=True)
+    return render(request, "tree/place.html", {
+        "place": place,
+        "born": place.born.order_by(by_year), "died": place.died.order_by(by_year),
+        "buried": place.buried.order_by(by_year),
+        "unions": place.unions.select_related("person1", "person2"),
+        "photos": place.photos.all()[:24],
+    })
+
+
+def place_edit(request, slug, key=None):
+    family = get_family(request, slug, "edit")
+    place = get_object_or_404(Place, family=family, key=key) if key else None
+    form = PlaceForm(request.POST or None, instance=place, family=family)
+    if request.method == "POST":
+        if "delete" in request.POST and place:
+            place.delete()
+            log(family, request.user, "удалил(а) место", target=str(place))
+            messages.success(request, "Место удалено из справочника; у людей оно стало пустым")
+            return redirect("tree:places", slug)
+        if form.is_valid():
+            target = form.cleaned_data.get("merge_into")
+            obj = form.save()
+            if target:
+                obj.merge_into(target)
+                log(family, request.user, f"объединил(а) место «{obj.name}» с", target)
+                messages.success(request, f"Объединено с «{target.label}»")
+                return redirect(target)
+            log(family, request.user, "изменил(а) место" if place else "добавил(а) место", obj)
+            return redirect(obj)
+    return render(request, "tree/place_form.html", {"form": form, "place": place})

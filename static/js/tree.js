@@ -12,7 +12,12 @@
     focus: Number(wrap.dataset.focus) || null, view: wrap.dataset.view || "hourglass",
     up: +(localStorage.getItem("tree-up") || 4), down: +(localStorage.getItem("tree-down") || 3),
     canEdit: false, t: { x: 0, y: 0, k: 1 },
+    orig: localStorage.getItem("tree-orig") === "1",  // имена в оригинале (где они заданы)
   };
+  // Подписи с учётом переключателя «в оригинале»; если оригинала нет — обычное написание
+  const nm = (p) => (state.orig && p.oname) || p.name;
+  const sn = (p) => (state.orig && p.osurname) || p.surname;
+  const tip = (p) => `${p.full}${p.ofull ? " / " + p.ofull : ""}${p.years ? " (" + p.years + ")" : ""}`;
   const upSel = document.getElementById("gen-up"), downSel = document.getElementById("gen-down");
   upSel.value = state.up; downSel.value = state.down;
 
@@ -51,6 +56,17 @@
         push(state.partners, b, { id: a, divorced });
       }
       if (!state.people.has(state.focus)) state.focus = data.root || (data.people[0] && data.people[0].id);
+      const origBtn = document.getElementById("orig-toggle");
+      if (origBtn && data.people.some((p) => p.oname || p.osurname)) {
+        origBtn.hidden = false;
+        origBtn.classList.toggle("on", state.orig);
+        origBtn.addEventListener("click", () => {
+          state.orig = !state.orig;
+          localStorage.setItem("tree-orig", state.orig ? "1" : "0");
+          origBtn.classList.toggle("on", state.orig);
+          render(false);
+        });
+      }
       if (state.focus) render(true);
     });
   function push(map, k, v) { (map.get(k) || map.set(k, []).get(k)).push(v); }
@@ -190,7 +206,7 @@
     const cls = gcls(p);
     const g = el("g", { class: `pcard ${cls}${c.id === state.focus ? " focus" : ""}${p.living ? "" : " deceased"}`,
       transform: `translate(${c.x},${c.y})`, "data-id": c.id, tabindex: 0, role: "button" });
-    g.append(el("title", {}, `${p.full}${p.years ? " (" + p.years + ")" : ""}`));
+    g.append(el("title", {}, tip(p)));
     g.append(el("rect", { class: "box", width: W, height: H, rx: 10 }));
     g.append(el("rect", { class: `stripe ${cls}`, x: 0, y: 10, width: 4, height: H - 20, rx: 2 }));
     if (p.img) {
@@ -198,10 +214,10 @@
       g.append(el("image", { href: p.img, x: 13, y: H / 2 - 24, width: 48, height: 48, "clip-path": "url(#clip-circle)", preserveAspectRatio: "xMidYMid slice" }));
     } else {
       g.append(el("circle", { class: `ph-bg ${cls}`, cx: 37, cy: H / 2, r: 24 }));
-      g.append(el("text", { class: "initial", x: 37, y: H / 2 + 7, "text-anchor": "middle" }, (p.name || p.surname || "?").charAt(0).toUpperCase()));
+      g.append(el("text", { class: "initial", x: 37, y: H / 2 + 7, "text-anchor": "middle" }, (nm(p) || sn(p) || "?").charAt(0).toUpperCase()));
     }
-    g.append(el("text", { class: "name fit", x: 70, y: 22 }, p.name || ""));
-    g.append(el("text", { class: "surname fit", x: 70, y: 39 }, p.surname || ""));
+    g.append(el("text", { class: "name fit", x: 70, y: 22 }, nm(p) || ""));
+    g.append(el("text", { class: "surname fit", x: 70, y: 39 }, sn(p) || ""));
     g.append(el("text", { class: "years", x: 70, y: 56 }, p.years || ""));
     if (c.hiddenUp) marker(g, W / 2, -1, "▲", "Показать предков", p.f || p.m);
     if (c.hiddenDown) marker(g, W / 2, H + 1, `▼ ${c.hiddenDown}`, "Показать потомков", c.id);
@@ -247,15 +263,15 @@
         if (!p && !byNum.get(n >> 1)) continue; // не рисуем пустоты за пустотами
         const a1 = start + (j * span) / count, a2 = start + ((j + 1) * span) / count;
         const path = el("path", { d: arc(r1, r2, a1, a2), class: p ? gcls(p) : "empty", "data-id": p ? id : null });
-        if (p) path.append(el("title", {}, `${p.full}${p.years ? " (" + p.years + ")" : ""}`));
+        if (p) path.append(el("title", {}, tip(p)));
         fan.append(path);
         if (p) fanText(fan, p, g, r1, r2, a1, a2);
       }
     }
     const c = state.people.get(state.focus);
     fan.append(el("circle", { r: r0 - 3, class: gcls(c), "data-id": c.id, style: "stroke:var(--focus);stroke-width:3;fill:var(--surface);cursor:pointer" }));
-    fan.append(el("text", { y: -6, "text-anchor": "middle", "font-size": 15, "font-weight": 600 }, cut(c.name, 16)));
-    fan.append(el("text", { y: 12, "text-anchor": "middle", "font-size": 13 }, cut(c.surname, 18)));
+    fan.append(el("text", { y: -6, "text-anchor": "middle", "font-size": 15, "font-weight": 600 }, cut(nm(c), 16)));
+    fan.append(el("text", { y: 12, "text-anchor": "middle", "font-size": 13 }, cut(sn(c), 18)));
     fan.append(el("text", { y: 30, "text-anchor": "middle", "font-size": 12, fill: "var(--muted)" }, c.years || ""));
     cardsG.append(fan);
   }
@@ -269,7 +285,7 @@
     const deg = (mid * 180) / Math.PI;
     const arcLen = rm * (a2 - a1);
     const t = el("g");
-    const lines = [cut(p.name, 14), cut(p.surname, 14), p.years || ""];
+    const lines = [cut(nm(p), 14), cut(sn(p), 14), p.years || ""];
     if (g <= 3 && arcLen > 90) {
       // поперёк радиуса, «по дуге»
       let rot = deg + 90;
@@ -338,7 +354,7 @@
       <a class="btn small" href="${wrap.dataset.newUrl}?rel=child&of=${p.key}">ребёнка</a></div>` : "";
     panel.innerHTML = `<div class="card"><button class="close" title="Скрыть">×</button>
       <div class="row" style="flex-wrap:nowrap">${p.img ? `<img class="avatar" src="${esc(p.img)}" alt="" style="width:56px;height:56px">` : `<span class="avatar ${gcls(p)}" style="width:56px;height:56px;font-size:1.4rem">${esc((p.name || p.surname || "?").charAt(0))}</span>`}
-      <div><b>${esc(p.full)}</b><div class="muted small">${esc(p.years)}</div></div></div>
+      <div><b>${esc(p.full)}</b>${p.ofull ? `<div class="small">${esc(p.ofull)}</div>` : ""}<div class="muted small">${esc(p.years)}</div></div></div>
       <div class="row" style="margin-top:.6rem"><a class="btn small primary" href="${esc(p.url)}">Открыть профиль</a></div>${add}</div>`;
     panel.hidden = false;
     panel.querySelector(".close").onclick = () => { panel.hidden = true; };
@@ -485,11 +501,11 @@
     const words = search.value.toLowerCase().replace(/ё/g, "е").split(/\s+/).filter(Boolean);
     if (!words.length) { results.hidden = true; return; }
     found = [...state.people.values()].filter((p) => {
-      const hay = (p.full + " " + p.years).toLowerCase().replace(/ё/g, "е");
+      const hay = (p.full + " " + (p.ofull || "") + " " + p.years).toLowerCase().replace(/ё/g, "е");
       return words.every((w) => hay.includes(w));
     }).slice(0, 12);
     cursor = 0;
-    results.innerHTML = found.map((p, i) => `<div data-i="${i}" class="${i === 0 ? "on" : ""}">${esc(p.full)} <span class="muted small">${esc(p.years)}</span></div>`).join("") || `<div class="muted">Не найдено</div>`;
+    results.innerHTML = found.map((p, i) => `<div data-i="${i}" class="${i === 0 ? "on" : ""}">${esc(p.full)}${p.ofull ? ` <span class="small">/ ${esc(p.ofull)}</span>` : ""} <span class="muted small">${esc(p.years)}</span></div>`).join("") || `<div class="muted">Не найдено</div>`;
     results.hidden = false;
   });
   const pick = (i) => {

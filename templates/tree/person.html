@@ -7,11 +7,12 @@
     {% else %}<span class="avatar big {{ person|gender_class }}">{{ person.first_name|default:person.last_name|first|upper }}</span>{% endif %}
     <div style="flex:1;min-width:260px">
       <h1>{{ person.full_name }}</h1>
+      {% if person.orig_full_name %}<div class="orig-name" lang="{{ person.orig_lang }}">{{ person.orig_full_name }} <span class="pill" title="{{ person.get_orig_lang_display }}">{{ person.orig_lang_short }}</span></div>{% endif %}
       <div class="muted">{{ person.lifespan }}{% if person.age is not None %} · {% if person.is_living %}{{ person.age }} лет{% else %}прожил{% if person.gender == "F" %}а{% endif %} {{ person.age }} лет{% endif %}{% endif %}{% if person.occupation %} · {{ person.occupation }}{% endif %}</div>
       <dl class="facts">
-        {% if person.birth_date or person.birth_place %}<dt>Рождение</dt><dd>{{ person.birth.display|default:person.birth_date }}{% if person.birth_place %}, {{ person.birth_place }}{% endif %}</dd>{% endif %}
-        {% if person.death_date or person.death_place %}<dt>Смерть</dt><dd>{{ person.death.display|default:person.death_date }}{% if person.death_place %}, {{ person.death_place }}{% endif %}</dd>{% endif %}
-        {% if person.burial_place %}<dt>Похоронен{% if person.gender == "F" %}а{% endif %}</dt><dd>{{ person.burial_place }}</dd>{% endif %}
+        {% if person.birth_date or person.birth_place %}<dt>Рождение</dt><dd>{{ person.birth.display|default:person.birth_date }}{% if person.birth_place %}{% if person.birth_date %}, {% endif %}{{ person.birth_place|place_link }}{% endif %}</dd>{% endif %}
+        {% if person.death_date or person.death_place %}<dt>Смерть</dt><dd>{{ person.death.display|default:person.death_date }}{% if person.death_place %}{% if person.death_date %}, {% endif %}{{ person.death_place|place_link }}{% endif %}</dd>{% endif %}
+        {% if person.burial_place %}<dt>Похоронен{% if person.gender == "F" %}а{% endif %}</dt><dd>{{ person.burial_place|place_link }}</dd>{% endif %}
       </dl>
       <div class="row">
         <a class="btn primary" href="{% url 'tree:tree' family.slug %}?focus={{ person.key }}">Показать в древе</a>
@@ -37,7 +38,7 @@
     <div class="relgroup"><h3>Супруги и дети</h3>
       {% for item in partnerships %}<div class="union-box">
         {% person_chip item.partner item.union.get_kind_display|lower %}
-        <div class="muted small">{% if item.union.start_date %}с {{ item.union.start_date }}{% if item.union.start_place %}, {{ item.union.start_place }}{% endif %}{% endif %}{% if item.union.divorced or item.union.end_date %} · {% if item.union.divorced %}развод{% else %}до{% endif %} {{ item.union.end_date }}{% endif %}
+        <div class="muted small">{% if item.union.start_date %}с {{ item.union.start_date }}{% if item.union.start_place %}, {{ item.union.start_place|place_link }}{% endif %}{% endif %}{% if item.union.divorced or item.union.end_date %} · {% if item.union.divorced %}развод{% else %}до{% endif %} {{ item.union.end_date }}{% endif %}
           {% if can_edit %} · <a href="{% url 'tree:union_edit' family.slug person.key item.union.pk %}">изменить</a>{% endif %}</div>
         {% if item.union.note %}<div class="small">{{ item.union.note }}</div>{% endif %}
         <div style="margin-top:.4rem">{% for c in item.children %}{% person_chip c %}{% endfor %}</div>

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Activity, Comment, Family, Invitation, Membership, Partnership, Person, Photo, PhotoTag
+from .models import Activity, Comment, Family, Invitation, Membership, Partnership, Person, Photo, PhotoTag, Place
 
 
 class MembershipInline(admin.TabularInline):
@@ -22,15 +22,16 @@ class FamilyAdmin(admin.ModelAdmin):
 class PersonAdmin(admin.ModelAdmin):
     list_display = ("full_name", "family", "key", "birth_date", "death_date", "gender")
     list_filter = ("family", "gender", "is_living")
-    search_fields = ("last_name", "first_name", "middle_name", "maiden_name", "key")
-    raw_id_fields = ["father", "mother", "avatar", "linked_person"]
+    search_fields = ("last_name", "first_name", "middle_name", "maiden_name", "orig_last_name", "orig_first_name",
+                     "key")
+    raw_id_fields = ["father", "mother", "avatar", "linked_person", "birth_place", "death_place", "burial_place"]
 
 
 @admin.register(Partnership)
 class PartnershipAdmin(admin.ModelAdmin):
     list_display = ("__str__", "family", "kind", "start_date", "divorced")
     list_filter = ("family",)
-    raw_id_fields = ["person1", "person2"]
+    raw_id_fields = ["person1", "person2", "start_place"]
 
 
 class TagInline(admin.TabularInline):
@@ -43,7 +44,8 @@ class TagInline(admin.TabularInline):
 class PhotoAdmin(admin.ModelAdmin):
     list_display = ("__str__", "family", "kind", "date", "uploaded_by", "uploaded_at")
     list_filter = ("family", "kind")
-    search_fields = ("title", "place", "key")
+    search_fields = ("title", "place__name", "key")
+    raw_id_fields = ["place"]
     inlines = [TagInline]
 
 
@@ -61,3 +63,10 @@ admin.site.register(Invitation)
 class ActivityAdmin(admin.ModelAdmin):
     list_display = ("created_at", "family", "user", "verb", "target")
     list_filter = ("family",)
+
+
+@admin.register(Place)
+class PlaceAdmin(admin.ModelAdmin):
+    list_display = ("name", "region", "orig_name", "orig_lang", "family", "key")
+    list_filter = ("family", "orig_lang")
+    search_fields = ("name", "orig_name", "region", "other_names", "key")

@@ -23,6 +23,7 @@
       <a href="{% url 'tree:tree' family.slug %}" class="{% if u == 'tree' %}active{% endif %}">Древо</a>
       <a href="{% url 'tree:people' family.slug %}" class="{% if u == 'people' or u == 'person' %}active{% endif %}">Люди</a>
       <a href="{% url 'tree:gallery' family.slug %}" class="{% if u == 'gallery' or u == 'photo' %}active{% endif %}">Фото и документы</a>
+      <a href="{% url 'tree:places' family.slug %}" class="{% if u == 'places' or u == 'place' %}active{% endif %}">Места</a>
       <a href="{% url 'tree:family' family.slug %}" class="{% if u == 'family' %}active{% endif %}">О семье</a>
       {% if can_edit %}<a href="{% url 'tree:notes' family.slug %}" class="{% if u == 'notes' %}active{% endif %}">Замечания {% if open_notes %}<span class="badge">{{ open_notes }}</span>{% endif %}</a>{% endif %}
     </nav>

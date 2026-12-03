@@ -15,7 +15,7 @@
 <div class="gallery">
 {% for ph in page %}
   <a class="ph" href="{{ ph.get_absolute_url }}"><img src="{{ ph.url }}" alt="{{ ph }}" loading="lazy">
-    <div class="cap">{{ ph.title|default:"Без названия" }}<div class="muted">{{ ph.date_display }}{% if ph.place %} · {{ ph.place }}{% endif %}</div></div></a>
+    <div class="cap">{{ ph.title|default:"Без названия" }}<div class="muted">{{ ph.date_display }}{% if ph.place %} · {{ ph.place.display }}{% endif %}</div></div></a>
 {% empty %}<p class="muted">Здесь пока пусто.</p>{% endfor %}
 </div>
 {% include "tree/_pagination.html" %}

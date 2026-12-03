@@ -12,7 +12,7 @@ from django.urls import reverse
 from PIL import Image
 
 from . import dates, gedcom, yamlio
-from .models import Comment, Family, Invitation, Membership, Partnership, Person, Photo
+from .models import Comment, Family, Invitation, Membership, Partnership, Person, Photo, Place
 
 User = get_user_model()
 DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo-family.yaml"
@@ -370,3 +370,108 @@ class LoginTests(TestCase):
         r = self.client.post(reverse("login") + "?next=https://evil.example/", {
             "username": "u", "password": "right-Pass-123", "next": "https://evil.example/"})
         self.assertNotIn("evil", r["Location"])
+
+
+class PlaceAndOriginalNameTests(Base):
+    def test_demo_places_created_from_text(self):
+        """Старый YAML с местами-текстом: места появляются в справочнике, одинаковые названия — одно место."""
+        moscow = Place.objects.get(family=self.family, name="Москва")
+        self.assertEqual(moscow.born.count(), 3)
+        self.assertEqual(moscow.unions.count(), 1)
+        fedor = Person.objects.get(family=self.family, key="fedor-1898")
+        self.assertEqual((fedor.birth_place.name, fedor.birth_place.region), ("д. Ольховка", "Тверская губ."))
+
+    def edit_person(self, **extra):
+        self.login(self.editor)
+        p = Person.objects.get(family=self.family, key="nikolay-1925")
+        data = {"first_name": p.first_name, "last_name": p.last_name, "middle_name": p.middle_name, "gender": "M",
+                "child_order": 0, "key": p.key, "birth_date": p.birth_date, "death_date": p.death_date,
+                "father": p.father_id, "mother": p.mother_id, **extra}
+        return self.client.post(reverse("tree:person_edit", args=["demo", p.key]), data), p
+
+    def test_form_picks_existing_place_or_creates_new(self):
+        n = Place.objects.filter(family=self.family).count()
+        r, p = self.edit_person(birth_place="Москва", death_place="Дніпро, Україна", burial_place="Дніпро, Україна")
+        self.assertEqual(r.status_code, 302, r.content[:3000])
+        p.refresh_from_db()
+        self.assertEqual(p.birth_place.name, "Москва")
+        self.assertEqual(Place.objects.filter(family=self.family).count(), n + 1)  # одно новое на два поля
+        self.assertEqual(p.death_place, p.burial_place)
+        self.assertEqual(p.death_place.region, "Україна")
+
+    def test_original_name_requires_language_and_is_searchable(self):
+        r, _ = self.edit_person(orig_first_name="Микола")
+        self.assertContains(r, "Укажите язык")
+        r, p = self.edit_person(orig_lang="uk", orig_first_name="Микола", orig_middle_name="Федорович",
+                                orig_last_name="Воронцов")
+        self.assertEqual(r.status_code, 302)
+        p.refresh_from_db()
+        self.assertEqual(p.orig_full_name, "Воронцов Микола Федорович")
+        self.login(self.viewer)
+        r = self.client.get(reverse("tree:people", args=["demo"]) + "?q=микола", HTTP_ACCEPT="application/json")
+        self.assertEqual([x["key"] for x in r.json()["results"]], ["nikolay-1925"])
+        page = self.client.get(p.get_absolute_url())
+        self.assertContains(page, "Воронцов Микола Федорович")
+        data = self.client.get(reverse("tree:tree_json", args=["demo"])).json()
+        nik = next(x for x in data["people"] if x["key"] == "nikolay-1925")
+        self.assertEqual((nik["oname"], nik["osurname"]), ("Микола Федорович", "Воронцов"))
+
+    def test_search_by_old_place_name(self):
+        moscow = Place.objects.get(family=self.family, name="Москва")
+        moscow.other_names = "Мосѓва-тест"
+        moscow.save()
+        self.login(self.viewer)
+        r = self.client.get(reverse("tree:people", args=["demo"]) + "?q=мосѓва-тест", HTTP_ACCEPT="application/json")
+        self.assertEqual(len(r.json()["results"]), 3)
+
+    def test_merge_places(self):
+        b = Place.objects.get(family=self.family, name="д. Ольховка", region="Тверская губ.")
+        self.assertEqual(b.born.count(), 3)  # «д. Ольховка» из YAML сопоставилась с этим же местом
+        a = Place.objects.create(family=self.family, name="Ольховка", orig_name="Вільхівка", orig_lang="uk")
+        nik = Person.objects.get(family=self.family, key="nikolay-1925")
+        nik.birth_place = a
+        nik.save()
+        self.login(self.editor)
+        r = self.client.post(reverse("tree:place_edit", args=["demo", a.key]),
+                             {"name": a.name, "key": a.key, "orig_lang": "uk", "orig_name": a.orig_name,
+                              "merge_into": b.pk})
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Place.objects.filter(pk=a.pk).exists())
+        self.assertEqual(b.born.count(), 3)
+        b.refresh_from_db()
+        self.assertEqual(b.other_names_list, ["Ольховка", "Вільхівка"])  # названия дубля не теряются
+
+    def test_place_pages_permissions(self):
+        place = Place.objects.get(family=self.family, name="Тверь")
+        self.login(self.viewer)
+        self.assertContains(self.client.get(reverse("tree:places", args=["demo"])), "Тверь")
+        self.assertContains(self.client.get(place.get_absolute_url()), "Умерли здесь")
+        self.assertEqual(self.client.get(reverse("tree:place_edit", args=["demo", place.key])).status_code, 403)
+        self.login(self.stranger)
+        self.assertEqual(self.client.get(place.get_absolute_url()).status_code, 404)
+
+    def test_yaml_places_and_original_roundtrip(self):
+        data = yamlio.export_data(self.family)
+        data["places"].append({"key": "dnipro", "name": "Днепр", "region": "Украина",
+                               "original": {"lang": "uk", "name": "Дніпро"},
+                               "other_names": ["Екатеринослав (до 1926)", "Днепропетровск (1926–2016)"]})
+        person = next(p for p in data["people"] if p["key"] == "valentina-1930")
+        person["original"] = {"lang": "uk", "first_name": "Валентина", "middle_name": "Петрівна",
+                              "maiden_name": "Орлова"}
+        person["birth"] = {"date": "1930", "place": "dnipro"}
+        report = yamlio.import_data(data, user=self.admin, family=self.family)
+        self.assertTrue(report.ok, report.errors)
+        v = Person.objects.get(family=self.family, key="valentina-1930")
+        self.assertEqual(v.birth_place.display, "Днепр (Дніпро)")
+        self.assertEqual(v.orig_middle_name, "Петрівна")
+        again = yamlio.export_data(self.family)
+        self.assertIn({"lang": "uk", "name": "Дніпро"}, [p.get("original") for p in again["places"]])
+        self.assertEqual(yamlio.import_data(again, family=self.family).summary(), "изменений нет")
+        ged = gedcom.export(self.family)
+        self.assertIn("3 ROMN Дніпро", ged)
+        self.assertIn("1 NAME Валентина Петрівна /Орлова/", ged)
+
+    def test_yaml_bad_language(self):
+        data = {"family": {"slug": "x"}, "people": [{"key": "a", "original": {"lang": "xx", "first_name": "A"}}]}
+        report = yamlio.import_data(data, user=self.admin)
+        self.assertTrue(any("неизвестный язык" in e for e in report.errors))

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row" style="margin-bottom:1rem">
+  <h1 style="margin:0">Места</h1>
+  <form class="row" method="get" style="margin:0"><input type="search" name="q" value="{{ q }}" placeholder="Название, в т.ч. прежнее или в оригинале" style="width:320px"><button class="btn">Найти</button></form>
+  <div class="spacer"></div>
+  {% if can_edit %}<a class="btn primary" href="{% url 'tree:place_new' family.slug %}">＋ Место</a>{% endif %}
+</div>
+<p class="muted small">Место вводится один раз со всеми названиями: русским, в оригинале и прежними. Если одно место попало в справочник дважды — откройте дубликат → «Изменить» → «Объединить».</p>
+<div class="card">
+<table class="list">
+  <thead><tr><th>Название</th><th>В оригинале</th><th>Уточнение</th><th>Родились</th><th>Умерли</th><th>Похоронены</th><th>Фото</th></tr></thead>
+  <tbody>
+  {% for pl in places %}
+  <tr>
+    <td><a href="{{ pl.get_absolute_url }}"><b>{{ pl.name }}</b></a>{% if pl.other_names %}<div class="small muted">{{ pl.other_names_list|join:"; " }}</div>{% endif %}</td>
+    <td lang="{{ pl.orig_lang }}">{{ pl.orig_name }}{% if pl.orig_lang %} <span class="pill">{{ pl.orig_lang }}</span>{% endif %}</td>
+    <td class="small">{{ pl.region }}</td>
+    <td>{{ pl.n_born|default:"" }}</td><td>{{ pl.n_died|default:"" }}</td><td>{{ pl.n_buried|default:"" }}</td><td>{{ pl.n_photos|default:"" }}</td>
+  </tr>
+  {% empty %}<tr><td colspan="7" class="muted">Мест пока нет — они появляются, когда у людей указывают место рождения, смерти и т.д.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}
