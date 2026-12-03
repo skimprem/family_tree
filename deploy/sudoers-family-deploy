@@ -1,0 +1,2 @@
+# /etc/sudoers.d/family-deploy — деплой без пароля, но только этим скриптом (он принадлежит root)
+useroman ALL=(root) NOPASSWD: /usr/local/bin/family-deploy

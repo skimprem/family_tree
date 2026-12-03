@@ -74,26 +74,42 @@ Docker Compose: PostgreSQL 16 + gunicorn (2 процесса × 4 потока),
 снаружи — nginx хоста с сертификатом Let's Encrypt. Фото и кэш превью — в томе `appdata`, база — в `pgdata`.
 Миграции применяются при старте контейнера.
 
-Первый запуск:
+### Автодеплой
+
+Каждый пуш в `main` запускает GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)):
+тесты → при успехе ssh на сервер → `/usr/local/bin/family-deploy` ([deploy/server-deploy.sh](deploy/server-deploy.sh)):
+`git reset --hard origin/main`, `docker compose up -d --build`, проверка `/healthz`.
+На сервере `~/family_tree` — клон этого репозитория; `.env` и тома docker деплой не трогает.
+
+Безопасность: ключ CI записан в `~/.ssh/authorized_keys` с `command="sudo -n /usr/local/bin/family-deploy",restrict` —
+он может только запустить деплой, без shell и проброса портов. Скрипт принадлежит root, sudo без пароля разрешён
+только для него ([deploy/sudoers-family-deploy](deploy/sudoers-family-deploy)). Деплой включается переменной
+репозитория `DEPLOY_ENABLED=true`; секреты `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `DEPLOY_HOST`, `DEPLOY_USER`.
+
+Вручную: `./deploy/deploy.sh` (через Actions, с тестами) или `./deploy/deploy.sh --direct` (сразу на сервере).
+
+Подготовка нового сервера:
 
 ```bash
-./deploy/deploy.sh                       # копирует код в ~/family_tree; без .env остановится
-ssh home
-cd ~/family_tree
-cp .env.example .env                     # DJANGO_SECRET_KEY, POSTGRES_PASSWORD;
-                                         # DJANGO_ALLOWED_HOSTS=family.grav.live
-                                         # DJANGO_CSRF_TRUSTED_ORIGINS=https://family.grav.live
-                                         # DJANGO_SECURE_COOKIES=1
-sudo docker compose up -d --build
+git clone https://github.com/skimprem/family_tree.git ~/family_tree && cd ~/family_tree
+cp .env.example .env    # DJANGO_SECRET_KEY и POSTGRES_PASSWORD: python3 -c "import secrets; print(secrets.token_urlsafe(50))"
+                        # DJANGO_ALLOWED_HOSTS=family.grav.live (без https://)
+                        # DJANGO_CSRF_TRUSTED_ORIGINS=https://family.grav.live, DJANGO_SECURE_COOKIES=1
+sudo install -o root -g root -m 755 deploy/server-deploy.sh /usr/local/bin/family-deploy
+sudo install -o root -g root -m 440 deploy/sudoers-family-deploy /etc/sudoers.d/family-deploy && sudo visudo -c
+sudo family-deploy
 sudo docker compose exec web python manage.py createsuperuser
-# nginx: добавить блок из deploy/nginx-family.conf в /etc/nginx/sites-enabled/grav-live
-sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d family.grav.live
+# nginx: блок из deploy/nginx-family.conf в /etc/nginx/sites-available/grav-live, затем
+sudo nginx -t && sudo systemctl reload nginx && sudo certbot --nginx -d family.grav.live
 ```
 
-Обновление — `./deploy/deploy.sh`. Резервная копия: архив каждой семьи из настроек семьи
+Если `deploy/server-deploy.sh` изменился, его нужно переустановить командой `sudo install` выше: копия в
+`/usr/local/bin` намеренно не обновляется сама.
+
+Резервная копия: архив каждой семьи из настроек семьи
 (или `docker compose exec web python manage.py export_family <slug> /data/backup.zip --members`)
-плюс `docker compose exec db pg_dump -U family family > family.sql`.
+плюс `docker compose exec db pg_dump -U family family > family.sql`. Выгрузки содержат личные данные
+родственников — не кладите их в репозиторий (`*.zip`, `*.sql`, `*.ged` в `.gitignore`).
 
 ## Устройство
 

@@ -5,3 +5,9 @@ staticfiles/
 var/
 .venv/
 data/
+# Выгрузки семей — персональные данные родственников, в git не класть
+*.zip
+*.ged
+backup*/
+exports/
+*.sql
