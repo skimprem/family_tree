@@ -1,0 +1,2 @@
+Leaflet 1.9.4 (https://leafletjs.com), npm leaflet@1.9.4, tarball sha512-nxS1ynzJOmOlHp+iL3FyWqK89GtNL8U8rvlMOsQdTTssxZwCXh8N2NB3GDQOL+YR3XnWyZAxwQixURb+FA74PA==
+Изменение: из leaflet.js убрана строка sourceMappingURL (карты исходников не кладём, а collectstatic требует файл).

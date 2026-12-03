@@ -271,3 +271,34 @@ details.orig-block[open] > summary { margin-bottom: .6rem; }
 .place-names li { margin-bottom: .15rem; }
 .seg:has(> [hidden]:only-child) { display: none; }
 .tree-toolbar .seg button#orig-toggle.on { background: var(--accent); color: var(--accent-text); }
+
+/* ---------------------------------------------------------------- карты (Leaflet) */
+.map { height: 300px; border: 1px solid var(--border); border-radius: 8px; margin: .8rem 0 .4rem;
+  background: var(--surface-2); z-index: 0; }
+.place-picker { height: 360px; cursor: crosshair; }
+.map-links { margin-bottom: .2rem; }
+.coords-input { flex-wrap: nowrap; }
+.coords-input input { flex: 1; min-width: 0; }
+.map-pin span { display: block; width: 22px; height: 22px; margin: 1px 2px; background: var(--accent);
+  border: 2px solid var(--surface); border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+  box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.leaflet-container .map-area { fill: var(--accent); fill-opacity: .12; stroke: var(--accent); stroke-width: 1.5;
+  stroke-dasharray: 5 4; }
+.leaflet-container { font: inherit; font-size: .8rem; }
+.leaflet-container a { color: var(--link); }
+.geo-results { display: flex; flex-direction: column; gap: .3rem; margin-top: .4rem; }
+.geo-result { text-align: left; font: inherit; font-size: .85rem; padding: .35rem .6rem; cursor: pointer;
+  background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; }
+.geo-result:hover, .geo-result.active { border-color: var(--accent); }
+.geo-result.active { box-shadow: inset 3px 0 0 var(--accent); }
+/* тёмная тема: светлая карта «гасится» инверсией */
+[data-theme="dark"] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9); }
+[data-theme="parchment"] .leaflet-tile-pane { filter: sepia(.3) saturate(.85); }
+
+/* поле даты с галочкой «не точно» */
+.date-input { display: flex; align-items: center; gap: .6rem; }
+.date-input input[type="text"] { flex: 1; min-width: 0; }
+.date-approx { display: inline-flex !important; align-items: center; gap: .3rem; margin: 0 !important;
+  white-space: nowrap; font-weight: normal; font-size: .9rem; color: var(--muted); cursor: pointer; }
+.date-approx input { width: auto; margin: 0; }
+.date-approx:has(input:checked) { color: var(--accent); }

@@ -11,7 +11,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from . import dates, gedcom, yamlio
+from . import dates, gedcom, geo, yamlio
 from .models import Comment, Family, Invitation, Membership, Partnership, Person, Photo, Place
 
 User = get_user_model()
@@ -475,3 +475,121 @@ class PlaceAndOriginalNameTests(Base):
         data = {"family": {"slug": "x"}, "people": [{"key": "a", "original": {"lang": "xx", "first_name": "A"}}]}
         report = yamlio.import_data(data, user=self.admin)
         self.assertTrue(any("неизвестный язык" in e for e in report.errors))
+
+
+class GeoTests(Base):
+    def test_parse_coords_formats(self):
+        for text, expected in [
+            ("48.4647, 35.0462", (48.4647, 35.0462)),
+            ("48,4647 35,0462", (48.4647, 35.0462)),
+            ("48°27′53″N 35°02′46″E", (48.464722, 35.046111)),
+            ("48°27′53″ с. ш. 35°02′46″ в. д.", (48.464722, 35.046111)),
+            ("N48.4647 E35.0462", (48.4647, 35.0462)),
+            ("35.0462E 48.4647N", (48.4647, 35.0462)),
+            ("40.7128° N, 74.0060° W", (40.7128, -74.006)),
+            ("-33.86; 151.2", (-33.86, 151.2)),
+        ]:
+            self.assertEqual(geo.parse_coords(text), expected, text)
+        self.assertIsNone(geo.parse_coords("  "))
+        for bad in ("4835", "91, 10", "10, 181", "48°75′ N 35° E", "Днепр"):
+            with self.assertRaises(ValueError, msg=bad):
+                geo.parse_coords(bad)
+
+    def place_post(self, place, **extra):
+        data = {"name": place.name, "region": place.region, "key": place.key, "geo_precision": "exact", **extra}
+        return self.client.post(reverse("tree:place_edit", args=["demo", place.key]), data)
+
+    def test_place_form_coords(self):
+        place = Place.objects.get(family=self.family, name="Тверь")
+        self.login(self.editor)
+        page = self.client.get(reverse("tree:place_edit", args=["demo", place.key]))
+        self.assertContains(page, "data-place-picker")
+        self.assertContains(page, 'id="map-config"')
+        r = self.place_post(place, coords="непонятно")
+        self.assertContains(r, "Не удалось разобрать")
+        place.refresh_from_db()
+        self.assertFalse(place.has_coords)
+        r = self.place_post(place, coords="56°51′ с. ш. 35°54′ в. д.", geo_precision="approx")
+        self.assertEqual(r.status_code, 302)
+        place.refresh_from_db()
+        self.assertEqual((place.lat, place.lon, place.geo_precision), (56.85, 35.9, "approx"))
+        self.login(self.viewer)
+        page = self.client.get(place.get_absolute_url())
+        self.assertContains(page, "data-place-map")
+        self.assertContains(page, "56.85, 35.9")
+        listing = self.client.get(reverse("tree:places", args=["demo"]) + "?nocoords=1")
+        self.assertNotContains(listing, ">Тверь<")
+        self.login(self.editor)
+        self.assertEqual(self.place_post(place, coords="").status_code, 302)   # пустое поле — координаты убраны
+        place.refresh_from_db()
+        self.assertFalse(place.has_coords)
+
+    def test_merge_keeps_coords(self):
+        a = Place.objects.create(family=self.family, name="Тверь-дубль", lat=56.86, lon=35.9)
+        b = Place.objects.get(family=self.family, name="Тверь")
+        a.merge_into(b)
+        b.refresh_from_db()
+        self.assertEqual((b.lat, b.lon), (56.86, 35.9))
+
+    def test_yaml_and_gedcom_coords(self):
+        data = yamlio.export_data(self.family)
+        tver = next(p for p in data["places"] if p["name"] == "Тверь")
+        tver["coords"] = [56.8587, 35.9176]
+        moscow = next(p for p in data["places"] if p["name"] == "Москва")
+        moscow["coords"], moscow["precision"] = "55°45′ с. ш. 37°37′ в. д.", "region"
+        report = yamlio.import_data(data, user=self.admin, family=self.family)
+        self.assertTrue(report.ok, report.errors)
+        m = Place.objects.get(family=self.family, name="Москва")
+        self.assertEqual((m.lat, m.lon, m.geo_precision), (55.75, 37.616667, "region"))
+        again = yamlio.export_data(self.family)
+        self.assertIn([56.8587, 35.9176], [p.get("coords") for p in again["places"]])
+        self.assertEqual(yamlio.import_data(yamlio.parse_yaml(yamlio.dump_yaml(again)),
+                                            family=self.family).summary(), "изменений нет")
+        ged = gedcom.export(self.family)
+        self.assertIn("3 MAP\n4 LATI N56.8587\n4 LONG E35.9176", ged)
+        tver["coords"], moscow["precision"] = [91, 10], "rough"
+        report = yamlio.import_data(data, user=self.admin, family=self.family, dry_run=True)
+        self.assertFalse(report.ok)
+        self.assertTrue(any("Широта" in e for e in report.errors), report.errors)
+        self.assertTrue(any("precision" in e for e in report.errors), report.errors)
+
+
+class ApproxDateTests(Base):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(TMP_MEDIA, ignore_errors=True)
+
+    def test_checkbox_round_trip(self):
+        self.login(self.editor)
+        p = Person.objects.get(family=self.family, key="nikolay-1925")
+        url = reverse("tree:person_edit", args=["demo", p.key])
+        base = {"first_name": p.first_name, "last_name": p.last_name, "middle_name": p.middle_name, "gender": "M",
+                "child_order": 0, "key": p.key, "father": p.father_id, "mother": p.mother_id,
+                "death_date_0": p.death_date}
+        r = self.client.post(url, {**base, "birth_date_0": "1925", "birth_date_1": "on"})
+        self.assertEqual(r.status_code, 302)
+        p.refresh_from_db()
+        self.assertEqual(p.birth_date, "ок. 1925")
+        page = self.client.get(url)       # в форме: «1925» и отмеченная галочка
+        self.assertContains(page, 'name="birth_date_0" value="1925"')
+        self.assertRegex(page.content.decode(), r'name="birth_date_1"[^>]*checked')
+        self.client.post(url, {**base, "birth_date_0": "1925"})   # галочку сняли
+        p.refresh_from_db()
+        self.assertEqual(p.birth_date, "1925")
+        self.client.post(url, {**base, "birth_date_0": "до 1926", "birth_date_1": "on"})
+        p.refresh_from_db()
+        self.assertEqual(p.birth_date, "до 1926")   # уже неточная — «ок.» не добавляется
+        r = self.client.post(url, {**base, "birth_date_0": "весной", "birth_date_1": "on"})
+        self.assertContains(r, "не удалось распознать")
+
+    @override_settings(MEDIA_ROOT=TMP_MEDIA)
+    def test_photo_upload_approx_date(self):
+        self.login(self.editor)
+        buf = io.BytesIO()
+        Image.new("RGB", (40, 30), "white").save(buf, "JPEG")
+        r = self.client.post(reverse("tree:photo_upload", args=["demo"]), {
+            "files": SimpleUploadedFile("a.jpg", buf.getvalue(), "image/jpeg"), "kind": "photo",
+            "date_0": "1950", "date_1": "on"})
+        self.assertEqual(r.status_code, 302, r.content[:2000])
+        self.assertEqual(Photo.objects.filter(family=self.family).latest("pk").date, "ок. 1950")

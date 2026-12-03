@@ -13,6 +13,16 @@
       <p>{{ form.orig_name.label_tag }}{{ form.orig_name }}{{ form.orig_name.errors }}</p>
       <p class="full letters" data-letters-for="{{ form.orig_lang.id_for_label }}" hidden></p>
     </div></fieldset>
+    <fieldset><legend>На карте</legend>
+      <div class="form-grid">
+        <p>{{ form.coords.label_tag }}<span class="row coords-input">{{ form.coords }}<button type="button" class="btn" id="geo-clear" title="Убрать точку">✕</button></span>
+          <span class="helptext">{{ form.coords.help_text }}</span>{{ form.coords.errors }}</p>
+        <p>{{ form.geo_precision.label_tag }}{{ form.geo_precision }}<span class="helptext">{{ form.geo_precision.help_text }}</span>{{ form.geo_precision.errors }}</p>
+      </div>
+      <div class="row"><button type="button" class="btn" id="geo-search" hidden>🔍 Найти по названию</button><span class="small muted" id="geo-status"></span></div>
+      <div id="geo-results" class="geo-results"></div>
+      <div class="map place-picker" data-place-picker data-input="{{ form.coords.id_for_label }}" data-precision="{{ form.geo_precision.id_for_label }}"{% if center %} data-center-lat="{{ center.0|stringformat:'f' }}" data-center-lon="{{ center.1|stringformat:'f' }}"{% endif %}></div>
+    </fieldset>
     <p>{{ form.other_names.label_tag }}{{ form.other_names }}<span class="helptext">{{ form.other_names.help_text }}</span>{{ form.other_names.errors }}</p>
     <p>{{ form.note.label_tag }}{{ form.note }}<span class="helptext">{{ form.note.help_text }}</span></p>
     <details{% if form.key.errors %} open{% endif %}><summary class="muted" style="cursor:pointer;margin-bottom:.6rem">Дополнительно</summary>
@@ -25,4 +35,5 @@
   </form>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/letters.js' %}"></script>{% endblock %}
+{% block head %}{% include "tree/_map_head.html" %}{% endblock %}
+{% block scripts %}<script src="{% static 'js/letters.js' %}"></script>{% include "tree/_map_scripts.html" %}{% endblock %}

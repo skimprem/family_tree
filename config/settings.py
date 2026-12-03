@@ -149,6 +149,15 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 PHOTO_SIZES = {"thumb": 360, "medium": 1600}
 
+# Карта: подложку браузер грузит у поставщика тайлов, сервер карту не рисует.
+# По умолчанию OpenStreetMap (подходит для небольших некоммерческих сайтов, нужна подпись).
+MAP_TILES_URL = os.environ.get("MAP_TILES_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+MAP_TILES_ATTRIBUTION = os.environ.get(
+    "MAP_TILES_ATTRIBUTION", '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>')
+MAP_TILES_MAX_ZOOM = int(os.environ.get("MAP_TILES_MAX_ZOOM", "19"))
+# Поиск координат по названию (Nominatim; запрос идёт из браузера по кнопке). Пусто — кнопки нет.
+MAP_GEOCODER_URL = os.environ.get("MAP_GEOCODER_URL", "https://nominatim.openstreetmap.org/search")
+
 THEMES = [
     ("parchment", "Пергамент"),
     ("light", "Светлая"),

@@ -1,7 +1,7 @@
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, F, Q
+from django.db.models import Avg, Count, F, Q
 from django.db.models.functions import Lower
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -319,11 +319,17 @@ def places(request, slug):
         n_born=Count("born", distinct=True), n_died=Count("died", distinct=True),
         n_buried=Count("buried", distinct=True), n_photos=Count("photos", distinct=True),
         n_unions=Count("unions", distinct=True)).order_by(Lower("name"), Lower("region"))
+    total = family.places.count()
+    with_coords = family.places.filter(lat__isnull=False, lon__isnull=False).count()
+    nocoords = bool(request.GET.get("nocoords"))
+    if nocoords:
+        qs = qs.filter(Q(lat__isnull=True) | Q(lon__isnull=True))
     q = request.GET.get("q", "").strip()
     if q:
         for word in normalize(q).split():
             qs = qs.filter(search_text__contains=word)
-    return render(request, "tree/places.html", {"places": qs, "q": q})
+    return render(request, "tree/places.html", {"places": qs, "q": q, "nocoords": nocoords, "total": total,
+                                                "with_coords": with_coords, "without_coords": total - with_coords})
 
 
 def place_detail(request, slug, key):
@@ -359,4 +365,6 @@ def place_edit(request, slug, key=None):
                 return redirect(target)
             log(family, request.user, "изменил(а) место" if place else "добавил(а) место", obj)
             return redirect(obj)
-    return render(request, "tree/place_form.html", {"form": form, "place": place})
+    center = family.places.filter(lat__isnull=False, lon__isnull=False).aggregate(lat=Avg("lat"), lon=Avg("lon"))
+    return render(request, "tree/place_form.html", {
+        "form": form, "place": place, "center": (center["lat"], center["lon"]) if center["lat"] is not None else None})

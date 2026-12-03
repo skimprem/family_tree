@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 from django import forms
@@ -5,10 +6,73 @@ from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
+from . import dates, geo
 from .models import (ROLE_CHOICES, Comment, Family, Invitation, Membership, Partnership, Person, Photo, Place,
-                     make_slug)
+                     make_slug, validate_fuzzy_date)
 
-DATE_HELP = "Например: 1890, 05.1890, 12.05.1890, ок. 1890, до 1917, 1890-1895"
+DATE_HELP = "Например: 1890, 05.1890, 12.05.1890, до 1917, 1890-1895. Приблизительная — отметьте «не точно»"
+
+
+class FuzzyDateWidget(forms.MultiWidget):
+    """Поле даты и рядом галочка «не точно» (= «ок.» перед датой)."""
+    template_name = "tree/widgets/fuzzy_date.html"
+
+    def __init__(self, attrs=None):
+        super().__init__([forms.TextInput(attrs={"maxlength": 40, "autocomplete": "off"}),
+                          forms.CheckboxInput(attrs={"class": "date-approx-box"})], attrs)
+
+    def decompress(self, value):
+        if not value:
+            return ["", False]
+        parsed = dates.safe_parse(value)
+        if parsed and parsed.qualifier == "about":
+            rest = re.sub(r"^\s*" + dates.QUALIFIERS["about"][0], "", str(value), count=1, flags=re.IGNORECASE)
+            return [rest.strip(), True]
+        return [value, False]
+
+    def id_for_label(self, id_):
+        return f"{id_}_0" if id_ else id_   # подпись поля ведёт в текст даты
+
+    def value_from_datadict(self, data, files, name):
+        if f"{name}_0" not in data and name in data:   # дата одной строкой («ок. 1890») — тоже годится
+            return [data.get(name), False]
+        return super().value_from_datadict(data, files, name)
+
+
+class FuzzyDateField(forms.MultiValueField):
+    """Хранится как текст: галочка «не точно» превращается в «ок. 1890»."""
+    widget = FuzzyDateWidget
+
+    def __init__(self, *, max_length=40, **kwargs):
+        for k in ("empty_value", "min_length"):
+            kwargs.pop(k, None)
+        kwargs.setdefault("required", False)
+        kwargs.setdefault("help_text", DATE_HELP)
+        self.max_length = max_length
+        super().__init__(fields=(forms.CharField(required=False), forms.BooleanField(required=False)),
+                         require_all_fields=False, **kwargs)
+
+    def compress(self, values):
+        text, approx = (list(values) + ["", False])[:2]
+        text = re.sub(r"\s+", " ", str(text or "")).strip()
+        if not text:
+            return ""
+        parsed = dates.safe_parse(text)
+        # «до 1917», «1890–1895» и так уже неточные; «ок.» добавляем только к точной записи
+        if approx and (parsed is None or not parsed.qualifier):
+            text = f"ок. {text}"
+        if len(text) > self.max_length:
+            raise forms.ValidationError(f"Не длиннее {self.max_length} символов")
+        validate_fuzzy_date(text)
+        return text
+
+
+def fuzzy_date_formfield(field, **kwargs):
+    """formfield_callback: текстовые поля дат моделей → поле с галочкой «не точно»."""
+    if validate_fuzzy_date in getattr(field, "validators", []):
+        return FuzzyDateField(label=field.verbose_name[:1].upper() + field.verbose_name[1:],
+                              max_length=field.max_length, required=not field.blank)
+    return field.formfield(**kwargs)
 
 
 class PersonChoiceField(forms.ModelChoiceField):
@@ -102,6 +166,7 @@ class PersonForm(PlacesMixin, forms.ModelForm):
 
     class Meta:
         model = Person
+        formfield_callback = fuzzy_date_formfield
         fields = ["last_name", "first_name", "middle_name", "maiden_name", "gender",
                   "orig_lang", "orig_last_name", "orig_first_name", "orig_middle_name", "orig_maiden_name",
                   "birth_date", "is_living", "death_date",
@@ -167,6 +232,7 @@ class PartnershipForm(PlacesMixin, forms.ModelForm):
 
     class Meta:
         model = Partnership
+        formfield_callback = fuzzy_date_formfield
         fields = ["person2", "kind", "start_date", "start_place", "end_date", "divorced", "note", "order"]
         field_classes = {"person2": PersonChoiceField}
         labels = {"person2": "Супруг(а) / партнёр"}
@@ -224,7 +290,7 @@ class PhotoUploadForm(PlacesMixin, forms.Form):
     kind = forms.ChoiceField(label="Тип", choices=Photo.KIND_CHOICES, initial="photo")
     title = forms.CharField(label="Название", max_length=200, required=False,
                             help_text="Для нескольких файлов — общее, к нему добавится номер")
-    date = forms.CharField(label="Дата", max_length=40, required=False, help_text=DATE_HELP)
+    date = FuzzyDateField(label="Дата")
     place = PlaceField("Место")
     source = forms.CharField(label="Источник / где хранится оригинал", max_length=300, required=False)
 
@@ -234,13 +300,6 @@ class PhotoUploadForm(PlacesMixin, forms.Form):
 
     def clean_place(self, name="place"):
         return PlacesMixin.clean_place(self, name)
-
-    def clean_date(self):
-        from .models import validate_fuzzy_date
-        value = self.cleaned_data["date"]
-        if value:
-            validate_fuzzy_date(value)
-        return value
 
     def clean_files(self):
         files = self.cleaned_data.get("files") or []
@@ -265,6 +324,7 @@ class PhotoForm(PlacesMixin, forms.ModelForm):
 
     class Meta:
         model = Photo
+        formfield_callback = fuzzy_date_formfield
         fields = ["kind", "title", "date", "place", "source", "description"]
         widgets = {"description": forms.Textarea(attrs={"rows": 4})}
 
@@ -343,18 +403,25 @@ class YamlForm(forms.Form):
 
 
 class PlaceForm(forms.ModelForm):
+    coords = forms.CharField(
+        label="Координаты", required=False, max_length=100,
+        help_text="Щёлкните по карте или вставьте из Google / Яндекс Карт или Википедии: 48.4647, 35.0462")
     merge_into = forms.ModelChoiceField(
         label="Объединить с другим местом", required=False, queryset=Place.objects.none(),
         help_text="Если это дубликат: все ссылки перейдут на выбранное место, а названия сохранятся в «других названиях»")
 
     class Meta:
         model = Place
-        fields = ["name", "region", "orig_lang", "orig_name", "other_names", "note", "key"]
+        fields = ["name", "region", "orig_lang", "orig_name", "other_names", "note", "geo_precision", "key"]
         widgets = {"other_names": forms.Textarea(attrs={"rows": 3}), "note": forms.Textarea(attrs={"rows": 4})}
 
     def __init__(self, *args, family, **kwargs):
         super().__init__(*args, **kwargs)
         self.instance.family = family
+        self.fields["coords"].initial = self.instance.coords_text
+        self.fields["coords"].widget.attrs.update({"autocomplete": "off", "placeholder": "широта, долгота"})
+        self.fields["geo_precision"].required = False
+        self.fields["geo_precision"].help_text = "«Примерно» — если село исчезло или место известно лишь приблизительно"
         self.fields["key"].required = False
         self.fields["key"].help_text = "Заполняется автоматически; латиница, используется в ссылках и YAML"
         if self.instance.pk:
@@ -373,4 +440,14 @@ class PlaceForm(forms.ModelForm):
         data = super().clean()
         if data.get("orig_name") and not data.get("orig_lang"):
             self.add_error("orig_lang", "Укажите язык названия в оригинале")
+        if not data.get("geo_precision"):
+            data["geo_precision"] = "exact"
         return data
+
+    def clean_coords(self):
+        try:
+            coords = geo.parse_coords(self.cleaned_data.get("coords"))
+        except ValueError as e:
+            raise forms.ValidationError(str(e))
+        self.instance.lat, self.instance.lon = coords or (None, None)
+        return coords

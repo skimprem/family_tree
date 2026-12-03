@@ -12,6 +12,19 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Та же СУБД, что в продакшене: SQLite прощает то, на чём PostgreSQL падает
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: family
+          POSTGRES_USER: family
+          POSTGRES_PASSWORD: family
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U family -d family" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://family:family@localhost:5432/family
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -24,6 +37,8 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
           python manage.py test
+      - name: Сборка статики, как в Docker-образе
+        run: DJANGO_DEBUG=0 DJANGO_SECRET_KEY=ci DJANGO_STATIC_ROOT=/tmp/static python manage.py collectstatic --noinput
 
   deploy:
     needs: test

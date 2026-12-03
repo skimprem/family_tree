@@ -34,3 +34,11 @@ def place_link(place):
         return ""
     from django.utils.html import format_html
     return format_html('<a href="{}" title="{}">{}</a>', place.get_absolute_url(), place.label, place.display)
+
+
+@register.simple_tag
+def map_config():
+    """Настройки карты для static/js/placemap.js (выводить через |json_script)."""
+    from django.conf import settings
+    return {"tiles": settings.MAP_TILES_URL, "attribution": settings.MAP_TILES_ATTRIBUTION,
+            "maxZoom": settings.MAP_TILES_MAX_ZOOM, "geocoder": settings.MAP_GEOCODER_URL}

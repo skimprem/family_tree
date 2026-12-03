@@ -67,6 +67,6 @@ class ActivityAdmin(admin.ModelAdmin):
 
 @admin.register(Place)
 class PlaceAdmin(admin.ModelAdmin):
-    list_display = ("name", "region", "orig_name", "orig_lang", "family", "key")
+    list_display = ("name", "region", "orig_name", "orig_lang", "lat", "lon", "family", "key")
     list_filter = ("family", "orig_lang")
     search_fields = ("name", "orig_name", "region", "other_names", "key")

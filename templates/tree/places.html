@@ -6,19 +6,21 @@
   <div class="spacer"></div>
   {% if can_edit %}<a class="btn primary" href="{% url 'tree:place_new' family.slug %}">＋ Место</a>{% endif %}
 </div>
+{% if total %}<p class="small">{% if nocoords %}<a href="{% url 'tree:places' family.slug %}">Все места</a> · без координат: {{ without_coords }}{% else %}На карте отмечено {{ with_coords }} из {{ total }}{% if without_coords %} · <a href="?nocoords=1">показать неотмеченные ({{ without_coords }})</a>{% endif %}{% endif %}</p>{% endif %}
 <p class="muted small">Место вводится один раз со всеми названиями: русским, в оригинале и прежними. Если одно место попало в справочник дважды — откройте дубликат → «Изменить» → «Объединить».</p>
 <div class="card">
 <table class="list">
-  <thead><tr><th>Название</th><th>В оригинале</th><th>Уточнение</th><th>Родились</th><th>Умерли</th><th>Похоронены</th><th>Фото</th></tr></thead>
+  <thead><tr><th>Название</th><th>В оригинале</th><th>Уточнение</th><th title="Отмечено на карте">📍</th><th>Родились</th><th>Умерли</th><th>Похоронены</th><th>Фото</th></tr></thead>
   <tbody>
   {% for pl in places %}
   <tr>
     <td><a href="{{ pl.get_absolute_url }}"><b>{{ pl.name }}</b></a>{% if pl.other_names %}<div class="small muted">{{ pl.other_names_list|join:"; " }}</div>{% endif %}</td>
     <td lang="{{ pl.orig_lang }}">{{ pl.orig_name }}{% if pl.orig_lang %} <span class="pill">{{ pl.orig_lang }}</span>{% endif %}</td>
     <td class="small">{{ pl.region }}</td>
+    <td>{% if pl.has_coords %}<span title="{{ pl.coords_text }}{% if pl.geo_precision != 'exact' %} ({{ pl.get_geo_precision_display }}){% endif %}">📍</span>{% endif %}</td>
     <td>{{ pl.n_born|default:"" }}</td><td>{{ pl.n_died|default:"" }}</td><td>{{ pl.n_buried|default:"" }}</td><td>{{ pl.n_photos|default:"" }}</td>
   </tr>
-  {% empty %}<tr><td colspan="7" class="muted">Мест пока нет — они появляются, когда у людей указывают место рождения, смерти и т.д.</td></tr>{% endfor %}
+  {% empty %}<tr><td colspan="8" class="muted">Мест пока нет — они появляются, когда у людей указывают место рождения, смерти и т.д.</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>

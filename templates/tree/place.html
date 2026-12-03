@@ -1,4 +1,6 @@
 {% extends "base.html" %}{% load family_tags %}
+{% block head %}{% if place.has_coords %}{% include "tree/_map_head.html" %}{% endif %}{% endblock %}
+{% block scripts %}{% if place.has_coords %}{% include "tree/_map_scripts.html" %}{% endif %}{% endblock %}
 {% block title %}{{ place.name }} · {{ family.name }}{% endblock %}
 {% block content %}
 <div class="card">
@@ -12,6 +14,13 @@
   {% if place.other_names_list %}<h3 style="margin-top:1rem">Другие и прежние названия</h3>
     <ul class="place-names">{% for n in place.other_names_list %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
   {% if place.note %}<div class="bio" style="margin-top:1rem">{{ place.note|markdown }}</div>{% endif %}
+  {% if place.has_coords %}
+    <div class="map place-map" data-place-map data-lat="{{ place.lat|stringformat:'f' }}" data-lon="{{ place.lon|stringformat:'f' }}" data-precision="{{ place.geo_precision }}" data-title="{{ place.name }}"></div>
+    <div class="small muted map-links">{{ place.coords_text }}{% if place.geo_precision != "exact" %} · {{ place.get_geo_precision_display }}{% endif %} ·
+      открыть в <a href="https://www.openstreetmap.org/?mlat={{ place.lat|stringformat:'f' }}&amp;mlon={{ place.lon|stringformat:'f' }}#map=12/{{ place.lat|stringformat:'f' }}/{{ place.lon|stringformat:'f' }}" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>,
+      <a href="https://www.google.com/maps/search/?api=1&amp;query={{ place.lat|stringformat:'f' }},{{ place.lon|stringformat:'f' }}" target="_blank" rel="noopener noreferrer">Google</a>,
+      <a href="https://yandex.ru/maps/?pt={{ place.lon|stringformat:'f' }},{{ place.lat|stringformat:'f' }}&amp;z=12&amp;l=map" target="_blank" rel="noopener noreferrer">Яндекс</a></div>
+  {% elif can_edit %}<p class="small muted" style="margin-top:1rem">Место не отмечено на карте — <a href="{% url 'tree:place_edit' family.slug place.key %}">добавить координаты</a>.</p>{% endif %}
 </div>
 <div class="grid two" style="margin-top:1rem">
   <div class="card">

@@ -13,6 +13,8 @@
         region: Украина          # уточнение: область / губерния / страна
         original: {lang: uk, name: Дніпро}
         other_names: [Екатеринослав (до 1926), Днепропетровск (1926–2016)]
+        coords: [48.4647, 35.0462]  # широта, долгота; можно строкой "48°27′53″N 35°02′46″E"
+        precision: approx        # точность координат: exact (по умолчанию) / approx / region
         note:
     people:
       - key: ivan-1950           # постоянный ключ, на него ссылаются остальные записи
@@ -77,7 +79,7 @@ from django.contrib.auth import get_user_model
 from django.core.files import File
 from django.db import transaction
 
-from . import dates
+from . import dates, geo
 from .models import (LANGUAGES, ROLE_LEVEL, Family, Membership, Partnership, Person, Photo, PhotoTag, Place, log,
                      make_slug)
 
@@ -85,7 +87,8 @@ PERSON_TEXT = ["last_name", "first_name", "middle_name", "maiden_name", "occupat
 PERSON_KEYS = set(PERSON_TEXT) | {"key", "gender", "birth", "death", "living", "father", "mother", "child_order",
                                   "avatar", "linked", "original"}
 ORIG_KEYS = {"lang", "last_name", "first_name", "middle_name", "maiden_name"}
-PLACE_KEYS = {"key", "name", "region", "original", "other_names", "note"}
+PLACE_KEYS = {"key", "name", "region", "original", "other_names", "coords", "precision", "note"}
+PRECISION_CODES = {code for code, _ in geo.PRECISIONS}
 LANG_CODES = {code for code, _ in LANGUAGES}
 EVENT_KEYS = {"date", "place", "burial"}
 UNION_KEYS = {"partners", "kind", "start", "end", "divorced", "note"}
@@ -142,7 +145,10 @@ def export_data(family: Family, include_members=False) -> dict:
         data["places"].append(_clean({
             "key": pl.key, "name": pl.name, "region": pl.region,
             "original": {"lang": pl.orig_lang, "name": pl.orig_name},
-            "other_names": pl.other_names_list, "note": pl.note,
+            "other_names": pl.other_names_list,
+            "coords": [pl.lat, pl.lon] if pl.has_coords else None,
+            "precision": pl.geo_precision if pl.has_coords and pl.geo_precision != "exact" else "",
+            "note": pl.note,
         }))
     for p in people.order_by("birth_sort", "pk"):
         data["people"].append(_clean({
@@ -288,6 +294,22 @@ def _s(v):
     return "" if v is None else str(v).strip()
 
 
+def _coords(value, path, report):
+    """coords: [широта, долгота] или строка в любом формате, который понимает geo.parse_coords."""
+    if value in (None, "", []):
+        return None, None
+    if isinstance(value, (list, tuple)):
+        if len(value) != 2 or not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in value):
+            report.errors.append(f"{path}: ожидается [широта, долгота]")
+            return None, None
+        value = f"{value[0]}, {value[1]}"
+    try:
+        return geo.parse_coords(str(value))
+    except ValueError as e:
+        report.errors.append(f"{path}: {e}")
+        return None, None
+
+
 def validate(data, report: Report, family: Family | None):
     """Проверить весь файл до изменения базы. Возвращает нормализованные данные."""
     if not isinstance(data, dict):
@@ -322,9 +344,14 @@ def validate(data, report: Report, family: Family | None):
         if not isinstance(other, list):
             report.errors.append(f"places[{key}].other_names: ожидается список")
             other = []
+        lat, lon = _coords(pl.get("coords"), f"places[{key}].coords", report)
+        precision = _s(pl.get("precision")) or "exact"
+        if precision not in PRECISION_CODES:
+            report.errors.append(f"places[{key}].precision: ожидается одно из {', '.join(sorted(PRECISION_CODES))}")
         places.append({"key": key, "name": _s(pl["name"]), "region": _s(pl.get("region")),
                        "orig_lang": orig.get("lang", ""), "orig_name": orig.get("name", ""),
-                       "other_names": "\n".join(_s(x) for x in other if _s(x)), "note": _s(pl.get("note"))})
+                       "other_names": "\n".join(_s(x) for x in other if _s(x)), "note": _s(pl.get("note")),
+                       "lat": lat, "lon": lon, "geo_precision": precision})
 
     people, keys = [], set()
     existing = set(family.people.values_list("key", flat=True)) if family else set()
@@ -602,7 +629,8 @@ def _apply(norm, report, user, family, files, prune):
         created = place is None
         if created:
             place = Place(family=family, key=item["key"])
-        _set(place, {k: item[k] for k in ("name", "region", "orig_lang", "orig_name", "other_names", "note")},
+        _set(place, {k: item[k] for k in ("name", "region", "orig_lang", "orig_name", "other_names", "note",
+                                          "lat", "lon", "geo_precision")},
              report, "places", created)
         place_map[item["key"]] = place
 

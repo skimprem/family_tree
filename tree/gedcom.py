@@ -2,7 +2,7 @@
 (открывается в MyHeritage, Gramps, GenoPro, Ancestry и т.д.)."""
 from django.utils import timezone
 
-from . import dates
+from . import dates, geo
 
 
 def _date(text):
@@ -15,6 +15,8 @@ def _plac(place):
     lines = [f"2 PLAC {place.label}"]
     if place.orig_name and place.orig_name != place.name:
         lines += [f"3 ROMN {place.orig_name}", f"4 TYPE {place.get_orig_lang_display() or 'original'}"]
+    if place.has_coords:
+        lines += ["3 MAP", f"4 LATI {geo.gedcom_lati(place.lat)}", f"4 LONG {geo.gedcom_long(place.lon)}"]
     return lines
 
 

@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.text import slugify
 
-from . import dates
+from . import dates, geo
 
 ROLE_VIEWER, ROLE_OPERATOR, ROLE_OWNER = "viewer", "operator", "owner"
 ROLE_CHOICES = [
@@ -156,6 +156,10 @@ class Place(models.Model):
     other_names = models.TextField("Прежние и другие названия", blank=True,
                                    help_text="По одному в строке, например: Екатеринослав (до 1926)")
     note = models.TextField("Заметка", blank=True, help_text="Поддерживается Markdown")
+    lat = models.FloatField("Широта", null=True, blank=True)
+    lon = models.FloatField("Долгота", null=True, blank=True)
+    geo_precision = models.CharField("Точность координат", max_length=10, choices=geo.PRECISIONS,
+                                     default="exact", blank=True)
     search_text = models.TextField(editable=False, blank=True)
 
     class Meta:
@@ -185,6 +189,14 @@ class Place(models.Model):
     @property
     def other_names_list(self):
         return [line.strip() for line in self.other_names.splitlines() if line.strip()]
+
+    @property
+    def has_coords(self):
+        return self.lat is not None and self.lon is not None
+
+    @property
+    def coords_text(self):
+        return geo.format_coords(self.lat, self.lon)
 
     def save(self, *args, **kwargs):
         if not self.key:
@@ -229,6 +241,8 @@ class Place(models.Model):
                  if n and n not in (other.name, other.orig_name) and n not in other.other_names_list]
         if extra:
             other.other_names = "\n".join(other.other_names_list + extra)
+        if not other.has_coords and self.has_coords:
+            other.lat, other.lon, other.geo_precision = self.lat, self.lon, self.geo_precision
         self.delete()
         other.save()
 

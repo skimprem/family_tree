@@ -1,0 +1,3 @@
+{% load static family_tags %}{% map_config as mc %}{{ mc|json_script:"map-config" }}
+<script src="{% static 'vendor/leaflet/leaflet.js' %}"></script>
+<script src="{% static 'js/placemap.js' %}"></script>
