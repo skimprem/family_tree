@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% load family_tags static %}
+{% block title %}{{ photo }} · {{ family.name }}{% endblock %}
+{% block content %}
+<div class="row" style="margin-bottom:.8rem">
+  <a class="btn small" href="{% url 'tree:gallery' family.slug %}">← Все фото</a>
+  {% if prev_id %}<a class="btn small" href="{% url 'tree:photo' family.slug prev_id %}" id="prev-photo">‹</a>{% endif %}
+  {% if next_id %}<a class="btn small" href="{% url 'tree:photo' family.slug next_id %}" id="next-photo">›</a>{% endif %}
+</div>
+<div class="photo-layout">
+  <div style="text-align:center">
+    <div class="photo-stage" id="stage" data-tags='{{ tags_json }}' data-api="{% url 'tree:photo_tags' family.slug photo.pk %}"
+         data-search="{% url 'tree:people' family.slug %}" data-editable="{% if can_edit %}1{% endif %}">
+      <img src="{{ photo.medium_url }}" alt="{{ photo }}" id="photo-img">
+    </div>
+  </div>
+  <div>
+    <div class="card">
+      <h1 style="font-size:1.4rem">{{ photo.title|default:"Без названия" }}</h1>
+      <dl class="facts">
+        <dt>Тип</dt><dd>{{ photo.get_kind_display }}</dd>
+        {% if photo.date %}<dt>Дата</dt><dd>{{ photo.date_display }}</dd>{% endif %}
+        {% if photo.place %}<dt>Место</dt><dd>{{ photo.place }}</dd>{% endif %}
+        {% if photo.source %}<dt>Источник</dt><dd>{{ photo.source }}</dd>{% endif %}
+        <dt>Загрузил(а)</dt><dd>{{ photo.uploaded_by.name|default:"—" }}, {{ photo.uploaded_at|date:"j E Y" }}</dd>
+        {% if photo.width %}<dt>Размер</dt><dd>{{ photo.width }}×{{ photo.height }}</dd>{% endif %}
+      </dl>
+      {% if photo.description %}<div class="bio">{{ photo.description|markdown }}</div>{% endif %}
+      <h3 style="margin-top:1rem">На фото</h3>
+      <div id="tag-list">{% for t in tags %}{% person_chip t.person %}{% empty %}<span class="muted small">никто не отмечен</span>{% endfor %}</div>
+      {% if can_edit %}
+      <div id="tag-editor" style="margin-top:.6rem">
+        <div class="search-box"><input type="search" id="tag-search" placeholder="Отметить человека…" autocomplete="off" style="width:100%"><div class="search-results" hidden></div></div>
+        <p class="muted small" id="tag-hint">Найдите человека, затем щёлкните по его лицу на фото. Без щелчка — отметка без места.</p>
+      </div>{% endif %}
+      <div class="row" style="margin-top:1rem">
+        <a class="btn small" href="{% url 'tree:photo_file' photo.pk 'original' %}" target="_blank">Оригинал</a>
+        <a class="btn small" href="{% url 'tree:photo_file' photo.pk 'original' %}?download=1">Скачать</a>
+        {% if can_edit %}<a class="btn small" href="{% url 'tree:photo_edit' family.slug photo.pk %}">Изменить</a>{% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+<div style="margin-top:1rem">{% include "tree/_comments.html" %}</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/photo.js' %}"></script>{% endblock %}

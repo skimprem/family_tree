@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Вход · Семейное древо{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div class="login-box">
+  <div class="brand"><img src="{% static 'img/favicon.svg' %}" width="34" alt=""> Семейное древо</div>
+  <div class="card">
+    <form method="post">{% csrf_token %}
+      <input type="hidden" name="next" value="{{ next }}">
+      {% include "_form.html" %}
+      <button class="btn primary" style="width:100%;justify-content:center">Войти</button>
+    </form>
+  </div>
+  <p class="muted small" style="text-align:center">Регистрация — по приглашению от родственников.</p>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row" style="margin-bottom:1rem"><h1 style="margin:0">Замечания для редакторов</h1><div class="spacer"></div>
+  <a class="btn small{% if show == 'open' %} primary{% endif %}" href="?show=open">Открытые</a>
+  <a class="btn small{% if show != 'open' %} primary{% endif %}" href="?show=all">Все</a></div>
+{% if not can_edit %}<p class="muted">Здесь ваши замечания. Редакторы видят их и отмечают решёнными.</p>{% endif %}
+<div class="card">
+{% for c in notes %}
+  <div class="comment note{% if c.resolved %} resolved{% endif %}">
+    <div class="meta"><b>{{ c.author.name|default:"—" }}</b> {{ c.created_at|date:"j E Y, H:i" }} · к <a href="{{ c.target.get_absolute_url }}#comments">{{ c.target }}</a>
+      {% if c.resolved %}<span class="pill">решено{% if c.resolved_by %}: {{ c.resolved_by.name }}{% endif %}</span>{% endif %}
+      {% if can_edit %}<form class="inline-form" method="post" action="{% url 'tree:comment_action' family.slug c.pk %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}"><button name="action" value="{% if c.resolved %}reopen{% else %}resolve{% endif %}">{% if c.resolved %}вернуть в работу{% else %}✓ решено{% endif %}</button></form>{% endif %}
+    </div>
+    <div>{{ c.text|linebreaksbr }}</div>
+  </div>
+{% empty %}<p class="muted">Замечаний нет 🎉</p>{% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,7 @@
+.env
+*.pyc
+__pycache__/
+staticfiles/
+var/
+.venv/
+data/

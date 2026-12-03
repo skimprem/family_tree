@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="yaml">
+<div class="row"><h1 style="margin:0">Редактор YAML{% if target %}: {{ target.name }}{% else %} — загрузка семьи{% endif %}</h1><div class="spacer"></div>
+  {% if target %}<a class="btn small" href="{% url 'tree:export_yaml' target.slug %}">Скачать .yaml</a>
+  <a class="btn small" href="{% url 'tree:export_zip' target.slug %}">Скачать .zip с фото</a>{% endif %}</div>
+<p class="muted small">Правьте текст прямо здесь или загрузите файл. Сначала нажмите «Проверить» — изменения покажутся, но не сохранятся.
+  Записи сопоставляются по <code>key</code>: совпадающие обновляются, новые создаются. Фото добавляются только из .zip-архива
+  (поле <code>file</code> — путь внутри архива). Формат описан в начале <code>tree/yamlio.py</code> и в README.</p>
+{% if report %}
+<div class="card report">
+  {% if report.errors %}<h3 class="err">Ошибки — ничего не изменено</h3><ul>{% for e in report.errors %}<li class="err">{{ e }}</li>{% endfor %}</ul>
+  {% else %}<h3>Проверка пройдена: {{ report.summary }}</h3><p class="small muted">Нажмите «Применить», чтобы сохранить.</p>{% endif %}
+  {% if report.warnings %}<ul>{% for w in report.warnings %}<li class="warn">{{ w }}</li>{% endfor %}</ul>{% endif %}
+</div>{% endif %}
+<form method="post" enctype="multipart/form-data" class="card">{% csrf_token %}
+  {{ form.text }}
+  <div class="row" style="margin-top:.8rem">
+    <span>{{ form.upload.label }}: {{ form.upload }}</span>
+    <span class="check">{{ form.prune }} <label for="{{ form.prune.id_for_label }}" style="display:inline;font-weight:normal">{{ form.prune.label }}</label></span>
+    <div class="spacer"></div>
+    <button class="btn" name="check" value="1">Проверить</button>
+    <button class="btn primary" name="apply" value="1" data-confirm="Применить изменения из YAML?">Применить</button>
+  </div>
+</form>
+</div>
+{% endblock %}

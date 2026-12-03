@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% load family_tags %}
+{% block content %}
+<div class="row" style="margin-bottom:1rem">
+  <h1 style="margin:0">Люди</h1>
+  <form class="row" method="get" style="margin:0">
+    <input type="search" name="q" value="{{ q }}" placeholder="Имя, фамилия, место…" style="width:260px">
+    <select name="sort" onchange="this.form.submit()" style="width:auto">
+      <option value="name"{% if sort == "name" %} selected{% endif %}>По фамилии</option>
+      <option value="birth"{% if sort == "birth" %} selected{% endif %}>Сначала старшие</option>
+      <option value="-birth"{% if sort == "-birth" %} selected{% endif %}>Сначала младшие</option>
+      <option value="updated"{% if sort == "updated" %} selected{% endif %}>Недавно изменённые</option>
+    </select>
+    <button class="btn">Найти</button>
+  </form>
+  <div class="spacer"></div>
+  {% if can_edit %}<a class="btn primary" href="{% url 'tree:person_new' family.slug %}">＋ Добавить</a>{% endif %}
+</div>
+<div class="card">
+<table class="list">
+  <thead><tr><th></th><th>Имя</th><th>Годы жизни</th><th>Место рождения</th><th>Родители</th></tr></thead>
+  <tbody>
+  {% for p in page %}
+  <tr>
+    <td style="width:52px">{% if p.avatar_id %}<img class="avatar" src="{% url 'tree:avatar' p.pk p.avatar_id %}" alt="" loading="lazy">{% else %}<span class="avatar {{ p|gender_class }}">{{ p.first_name|default:p.last_name|first|upper }}</span>{% endif %}</td>
+    <td><a href="{{ p.get_absolute_url }}"><b>{{ p.full_name }}</b></a>{% if p.occupation %}<div class="muted small">{{ p.occupation }}</div>{% endif %}</td>
+    <td class="nowrap">{{ p.lifespan }}</td>
+    <td>{{ p.birth_place }}</td>
+    <td class="small">{% for par in p.parents %}<a href="{{ par.get_absolute_url }}">{{ par.short_name }} {{ par.last_name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</td>
+  </tr>
+  {% empty %}<tr><td colspan="5" class="muted">Никого не найдено</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% include "tree/_pagination.html" %}
+{% endblock %}

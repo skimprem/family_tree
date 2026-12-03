@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Приглашение · {{ family_inv.name }}{% endblock %}
+{% block content %}
+<div class="login-box" style="max-width:460px"><div class="card">
+  <h1>Приглашение в «{{ family_inv.name }}»</h1>
+  <p class="muted">Роль: {{ inv.get_role_display }}</p>
+  {% if user.is_authenticated %}
+    <form method="post">{% csrf_token %}<button class="btn primary">Присоединиться как {{ user.name }}</button></form>
+  {% else %}
+    <p>Придумайте логин и пароль — по ним вы будете входить на сайт.</p>
+    <form method="post">{% csrf_token %}{% include "_form.html" %}<button class="btn primary">Зарегистрироваться и войти</button></form>
+    <p class="small muted">Уже есть аккаунт? <a href="{% url 'login' %}?next={{ request.path|urlencode }}">Войдите</a> и откройте ссылку снова.</p>
+  {% endif %}
+</div></div>
+{% endblock %}

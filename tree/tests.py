@@ -1,0 +1,372 @@
+import io
+import json
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from PIL import Image
+
+from . import dates, gedcom, yamlio
+from .models import Comment, Family, Invitation, Membership, Partnership, Person, Photo
+
+User = get_user_model()
+DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo-family.yaml"
+TMP_MEDIA = tempfile.mkdtemp()
+
+
+def jpeg_bytes(size=(64, 48), color=(120, 80, 40)):
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "JPEG")
+    return buf.getvalue()
+
+
+class DatesTests(TestCase):
+    def test_formats(self):
+        cases = {
+            "1890": (1890, None, None, ""), "05.1890": (1890, 5, None, ""),
+            "12.05.1890": (1890, 5, 12, ""), "1890-05-12": (1890, 5, 12, ""),
+            "ок. 1890": (1890, None, None, "about"), "~1890": (1890, None, None, "about"),
+            "до 1917": (1917, None, None, "before"), "после 1945": (1945, None, None, "after"),
+            "12 мая 1890": (1890, 5, 12, ""), "1890 г.": (1890, None, None, ""),
+        }
+        for text, (y, m, d, q) in cases.items():
+            fd = dates.parse(text)
+            self.assertEqual((fd.year, fd.month, fd.day, fd.qualifier), (y, m, d, q), text)
+
+    def test_range_and_display(self):
+        fd = dates.parse("1890-1895")
+        self.assertEqual((fd.qualifier, fd.year_to), ("range", 1895))
+        self.assertEqual(dates.parse("12.05.1890").display(), "12 мая 1890")
+        self.assertEqual(dates.parse("ок. 1890").gedcom(), "ABT 1890")
+
+    def test_invalid(self):
+        for bad in ("31.02.1900", "13.1900", "завтра", "1890-1880"):
+            with self.assertRaises(ValueError, msg=bad):
+                dates.parse(bad)
+        self.assertIsNone(dates.parse(""))
+
+
+class Base(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_superuser("admin", password="pw-Strong-123")
+        self.owner = User.objects.create_user("owner", password="pw-Strong-123")
+        self.editor = User.objects.create_user("editor", password="pw-Strong-123")
+        self.viewer = User.objects.create_user("viewer", password="pw-Strong-123")
+        self.stranger = User.objects.create_user("stranger", password="pw-Strong-123")
+        report = yamlio.import_data(yamlio.parse_yaml(DEMO.read_text()), user=self.admin)
+        self.assertTrue(report.ok, report.errors)
+        self.family = Family.objects.get(slug="demo")
+        for user, role in ((self.owner, "owner"), (self.editor, "operator"), (self.viewer, "viewer")):
+            Membership.objects.create(family=self.family, user=user, role=role)
+        self.person = Person.objects.get(family=self.family, key="aleksey-1988")
+
+    def login(self, user):
+        self.client.force_login(user)
+
+
+class PermissionTests(Base):
+    def test_anonymous_redirected_to_login(self):
+        r = self.client.get(reverse("tree:family", args=["demo"]))
+        self.assertEqual(r.status_code, 302)
+        self.assertIn("/accounts/login/", r["Location"])
+
+    def test_stranger_does_not_see_family(self):
+        self.login(self.stranger)
+        self.assertEqual(self.client.get(reverse("tree:family", args=["demo"])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("tree:tree_json", args=["demo"])).status_code, 404)
+
+    def test_viewer_reads_and_comments_but_cannot_edit(self):
+        self.login(self.viewer)
+        self.assertEqual(self.client.get(self.person.get_absolute_url()).status_code, 200)
+        self.assertEqual(self.client.get(reverse("tree:person_edit", args=["demo", self.person.key])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("tree:person_new", args=["demo"])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("tree:members", args=["demo"])).status_code, 403)
+        r = self.client.post(reverse("tree:comment_add", args=["demo"]), {"person": self.person.pk, "text": "Привет"})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(Comment.objects.filter(person=self.person, is_note=False).count(), 1)
+
+    def test_editor_edits_but_cannot_manage(self):
+        self.login(self.editor)
+        r = self.client.post(reverse("tree:person_new", args=["demo"]) + f"?rel=child&of={self.person.key}",
+                             {"first_name": "Пётр", "last_name": "Воронцов", "gender": "M", "child_order": 0,
+                              "father": self.person.pk, "is_living": "on"})
+        self.assertEqual(r.status_code, 302, r.content[:2000])
+        kid = Person.objects.get(family=self.family, first_name="Пётр")
+        self.assertEqual(kid.father, self.person)
+        self.assertEqual(self.client.get(reverse("tree:members", args=["demo"])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("tree:yaml", args=["demo"])).status_code, 403)
+
+    def test_owner_manages_but_yaml_is_admin_only(self):
+        self.login(self.owner)
+        self.assertEqual(self.client.get(reverse("tree:members", args=["demo"])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("tree:yaml", args=["demo"])).status_code, 403)
+        self.login(self.admin)
+        self.assertEqual(self.client.get(reverse("tree:yaml", args=["demo"])).status_code, 200)
+
+    def test_notes_visible_only_to_editors_and_author(self):
+        Comment.objects.create(family=self.family, person=self.person, author=self.viewer, text="Неверная дата",
+                               is_note=True)
+        other = User.objects.create_user("viewer2", password="x")
+        Membership.objects.create(family=self.family, user=other, role="viewer")
+        for user, visible in ((self.viewer, True), (self.editor, True), (other, False)):
+            self.login(user)
+            r = self.client.get(self.person.get_absolute_url())
+            self.assertEqual("Неверная дата" in r.content.decode(), visible, user.username)
+
+    def test_viewer_cannot_resolve_note(self):
+        note = Comment.objects.create(family=self.family, person=self.person, author=self.viewer, text="x",
+                                      is_note=True)
+        self.login(self.viewer)
+        self.client.post(reverse("tree:comment_action", args=["demo", note.pk]), {"action": "resolve"})
+        note.refresh_from_db()
+        self.assertFalse(note.resolved)
+        self.login(self.editor)
+        self.client.post(reverse("tree:comment_action", args=["demo", note.pk]), {"action": "resolve"})
+        note.refresh_from_db()
+        self.assertTrue(note.resolved)
+
+    def test_user_with_two_families_has_different_roles(self):
+        """Друг создаёт свою семью (владелец), а в чужой — только зритель."""
+        self.login(self.viewer)
+        r = self.client.post(reverse("tree:family_new"), {"name": "Семья Зрителя", "slug": ""})
+        self.assertEqual(r.status_code, 302)
+        own = Family.objects.get(name="Семья Зрителя")
+        self.assertEqual(own.role_of(self.viewer), "owner")
+        self.assertEqual(self.family.role_of(self.viewer), "viewer")
+        self.assertFalse(own.can_view(self.owner))
+
+
+class RelationTests(Base):
+    def test_cycle_rejected(self):
+        self.login(self.editor)
+        grandpa = Person.objects.get(family=self.family, key="nikolay-1925")
+        url = reverse("tree:person_edit", args=["demo", grandpa.key])
+        r = self.client.post(url, {"first_name": grandpa.first_name, "last_name": grandpa.last_name, "gender": "M",
+                                   "child_order": 0, "father": self.person.pk, "key": grandpa.key})
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "цикл")
+
+    def test_add_father_links_child_and_marriage(self):
+        self.login(self.editor)
+        elena = Person.objects.get(family=self.family, key="elena-1990")
+        Person.objects.create(family=self.family, first_name="Мама Елены", gender="F")
+        mother = Person.objects.get(first_name="Мама Елены")
+        elena.mother = mother
+        elena.save()
+        self.client.post(reverse("tree:person_new", args=["demo"]) + f"?rel=father&of={elena.key}",
+                         {"first_name": "Отец", "last_name": "Лебедев", "gender": "M", "child_order": 0})
+        elena.refresh_from_db()
+        self.assertEqual(elena.father.first_name, "Отец")
+        self.assertTrue(Partnership.objects.filter(person1=elena.father, person2=mother).exists())
+
+    def test_tree_json(self):
+        self.login(self.viewer)
+        data = self.client.get(reverse("tree:tree_json", args=["demo"])).json()
+        self.assertEqual(len(data["people"]), 14)
+        self.assertEqual(len(data["unions"]), 5)
+        self.assertFalse(data["can_edit"])
+        sergey = next(p for p in data["people"] if p["key"] == "sergey-1955")
+        self.assertEqual(sergey["years"], "р. 1955")
+
+
+class YamlTests(Base):
+    def test_roundtrip_into_new_family(self):
+        data = yamlio.export_data(self.family)
+        data["family"]["slug"] = "copy"
+        text = yamlio.dump_yaml(data)
+        report = yamlio.import_data(yamlio.parse_yaml(text), user=self.admin)
+        self.assertTrue(report.ok, report.errors)
+        copy = Family.objects.get(slug="copy")
+        self.assertEqual(copy.people.count(), 14)
+        self.assertEqual(copy.partnerships.count(), 5)
+        again = yamlio.export_data(copy)
+        again["family"]["slug"] = "demo"
+        self.assertEqual(yamlio.dump_yaml(again), yamlio.dump_yaml(yamlio.export_data(self.family)))
+
+    def test_reimport_changes_nothing(self):
+        report = yamlio.import_data(yamlio.export_data(self.family), user=self.admin, family=self.family)
+        self.assertEqual(report.summary(), "изменений нет")
+
+    def test_errors_leave_db_untouched(self):
+        data = yamlio.export_data(self.family)
+        data["people"][0]["first_name"] = "Изменено"
+        data["people"][1]["father"] = "nobody"
+        data["people"][2]["birth"] = {"date": "31.02.1900"}
+        report = yamlio.import_data(data, user=self.admin, family=self.family)
+        self.assertFalse(report.ok)
+        self.assertEqual(len(report.errors), 2)
+        self.assertFalse(Person.objects.filter(first_name="Изменено").exists())
+
+    def test_cycle_in_yaml(self):
+        data = {"family": {"slug": "cyc"}, "people": [{"key": "a", "father": "b"}, {"key": "b", "father": "a"}]}
+        report = yamlio.import_data(data, user=self.admin)
+        self.assertTrue(any("Цикл" in e for e in report.errors))
+
+    def test_dry_run_and_prune(self):
+        data = yamlio.export_data(self.family)
+        data["people"] = [p for p in data["people"] if p["key"] != "dmitriy-1980"]
+        data["partnerships"] = [u for u in data["partnerships"] if "irina-1957" not in u["partners"]]
+        report = yamlio.import_data(data, family=self.family, prune=True, dry_run=True)
+        self.assertEqual(report.deleted, {"partnerships": 1, "people": 1})
+        self.assertTrue(self.family.people.filter(key="dmitriy-1980").exists())
+        yamlio.import_data(data, family=self.family, prune=True)
+        self.assertFalse(self.family.people.filter(key="dmitriy-1980").exists())
+
+    def test_unknown_field_warning(self):
+        data = yamlio.parse_yaml("family: {slug: w}\npeople:\n  - key: a\n    birth: {date: 1900, place: Тула, губ.}\n")
+        report = yamlio.import_data(data, user=self.admin)
+        self.assertTrue(report.ok)
+        self.assertTrue(any("неизвестные поля" in w for w in report.warnings))
+
+    def test_members_section_needs_admin(self):
+        data = yamlio.export_data(self.family)
+        data["members"] = [{"user": "stranger", "role": "viewer"}]
+        report = yamlio.import_data(data, family=self.family, allow_members=False)
+        self.assertFalse(self.family.can_view(self.stranger))
+        self.assertTrue(report.warnings)
+
+    def test_web_yaml_editor_check_then_apply(self):
+        self.login(self.admin)
+        url = reverse("tree:yaml", args=["demo"])
+        text = yamlio.dump_yaml(yamlio.export_data(self.family)).replace("first_name: Алексей", "first_name: Алёша")
+        r = self.client.post(url, {"text": text, "check": "1"})
+        self.assertContains(r, "Проверка пройдена")
+        self.assertEqual(Person.objects.get(pk=self.person.pk).first_name, "Алексей")
+        self.client.post(url, {"text": text, "apply": "1"})
+        self.assertEqual(Person.objects.get(pk=self.person.pk).first_name, "Алёша")
+
+    def test_gedcom(self):
+        text = gedcom.export(self.family)
+        self.assertIn("1 NAME Алексей Сергеевич /Воронцов/", text)
+        self.assertIn("2 DATE ABT 1898", text)
+        self.assertEqual(text.count(" INDI"), 14)
+        self.assertTrue(text.rstrip().endswith("0 TRLR"))
+
+
+@override_settings(MEDIA_ROOT=TMP_MEDIA)
+class PhotoTests(Base):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(TMP_MEDIA, ignore_errors=True)
+
+    def upload(self, user, **extra):
+        self.login(user)
+        f = SimpleUploadedFile("старое фото.jpg", jpeg_bytes((800, 600)), content_type="image/jpeg")
+        return self.client.post(reverse("tree:photo_upload", args=["demo"]),
+                                {"files": [f], "kind": "photo", "title": "Свадьба", "date": "ок. 1953", **extra})
+
+    def test_upload_thumbnail_and_access(self):
+        r = self.upload(self.editor, person=self.person.key)
+        self.assertEqual(r.status_code, 302)
+        photo = Photo.objects.get()
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.avatar, photo)  # первое фото человека становится портретом
+        self.login(self.viewer)
+        r = self.client.get(reverse("tree:photo_file", args=[photo.pk, "thumb"]))
+        self.assertEqual(r.status_code, 200)
+        thumb = Image.open(io.BytesIO(b"".join(r.streaming_content)))
+        self.assertEqual(max(thumb.size), 360)
+        r = self.client.get(reverse("tree:avatar", args=[self.person.pk, photo.pk]))
+        self.assertEqual(r.status_code, 200)
+        self.login(self.stranger)
+        self.assertEqual(self.client.get(reverse("tree:photo_file", args=[photo.pk, "thumb"])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("tree:photo_file", args=[photo.pk, "original"])).status_code, 404)
+
+    def test_viewer_cannot_upload_or_tag(self):
+        self.assertEqual(self.upload(self.viewer).status_code, 403)
+        self.upload(self.editor)
+        photo = Photo.objects.get()
+        self.login(self.viewer)
+        r = self.client.post(reverse("tree:photo_tags", args=["demo", photo.pk]),
+                             json.dumps({"action": "add", "person": self.person.pk, "x": 10, "y": 20}),
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 403)
+
+    def test_tagging(self):
+        self.upload(self.editor)
+        photo = Photo.objects.get()
+        url = reverse("tree:photo_tags", args=["demo", photo.pk])
+        r = self.client.post(url, json.dumps({"action": "add", "person": self.person.pk, "x": 150, "y": 20}),
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+        tag = photo.tags.get()
+        self.assertEqual((tag.x, tag.y), (100.0, 20.0))
+
+    def test_not_an_image_rejected(self):
+        self.login(self.editor)
+        f = SimpleUploadedFile("x.jpg", b"not an image", content_type="image/jpeg")
+        r = self.client.post(reverse("tree:photo_upload", args=["demo"]), {"files": [f], "kind": "photo"})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Photo.objects.exists())
+
+    def test_zip_export_import_with_photos(self):
+        self.upload(self.editor, person=self.person.key)
+        raw = yamlio.export_zip(self.family)
+        names = zipfile.ZipFile(io.BytesIO(raw)).namelist()
+        self.assertIn("family.yaml", names)
+        self.assertTrue(any(n.startswith("photos/") for n in names))
+        data, files = yamlio.load_bytes(raw, "backup.zip")
+        data["family"]["slug"] = "restored"
+        report = yamlio.import_data(data, user=self.admin, files=files)
+        self.assertTrue(report.ok, report.errors)
+        restored = Family.objects.get(slug="restored")
+        self.assertEqual(restored.photos.count(), 1)
+        p = restored.people.get(key=self.person.key)
+        self.assertEqual(p.avatar, restored.photos.get())
+        self.assertEqual(restored.photos.get().tags.get().person, p)
+
+
+class InvitationTests(Base):
+    def test_signup_via_invitation(self):
+        self.login(self.owner)
+        self.client.post(reverse("tree:members", args=["demo"]),
+                         {"invite": "1", "note": "Тётя", "role": "viewer", "max_uses": 1, "days": 7})
+        inv = Invitation.objects.get()
+        self.client.logout()
+        url = reverse("tree:invite", args=[inv.token])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        r = self.client.post(url, {"username": "aunt", "display_name": "Тётя Валя",
+                                   "password1": "Very-Long-Pass-42", "password2": "Very-Long-Pass-42"})
+        self.assertEqual(r.status_code, 302)
+        aunt = User.objects.get(username="aunt")
+        self.assertEqual(self.family.role_of(aunt), "viewer")
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 410)  # одноразовая
+
+    def test_existing_user_joins_and_cannot_be_downgraded(self):
+        inv = Invitation.objects.create(family=self.family, role="viewer", expires_at="2999-01-01T00:00Z")
+        self.login(self.editor)
+        self.client.post(reverse("tree:invite", args=[inv.token]))
+        self.assertEqual(Membership.objects.get(family=self.family, user=self.editor).role, "operator")
+
+
+class LoginTests(TestCase):
+    def setUp(self):
+        User.objects.create_user("u", password="right-Pass-123")
+
+    def test_login_and_lockout(self):
+        url = reverse("login")
+        r = self.client.post(url, {"username": "u", "password": "right-Pass-123"})
+        self.assertEqual(r.status_code, 302)
+        self.client.logout()
+        with self.settings(LOGIN_FAILURE_LIMIT=3):
+            for _ in range(3):
+                self.client.post(url, {"username": "u", "password": "wrong"})
+            r = self.client.post(url, {"username": "u", "password": "right-Pass-123"})
+            self.assertContains(r, "Слишком много")
+
+    def test_admin_login_goes_through_our_form(self):
+        r = self.client.get("/admin/login/")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r["Location"].startswith("/accounts/login/"))
+
+    def test_next_is_safe(self):
+        r = self.client.post(reverse("login") + "?next=https://evil.example/", {
+            "username": "u", "password": "right-Pass-123", "next": "https://evil.example/"})
+        self.assertNotIn("evil", r["Location"])

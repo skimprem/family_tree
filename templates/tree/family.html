@@ -1,0 +1,34 @@
+{% extends "base.html" %}{% load family_tags %}
+{% block content %}
+<div class="row"><h1 style="margin:0">{{ family.name }}</h1><div class="spacer"></div>
+  <a class="btn primary" href="{% url 'tree:tree' family.slug %}">Открыть древо</a>
+  {% if can_edit %}<a class="btn" href="{% url 'tree:person_new' family.slug %}">＋ Человек</a>
+  <a class="btn" href="{% url 'tree:photo_upload' family.slug %}">＋ Фото</a>{% endif %}
+</div>
+{% if family.description %}<div class="bio" style="margin-top:.8rem">{{ family.description|markdown }}</div>{% endif %}
+<div class="stats">
+  <div class="stat"><b>{{ stats.total }}</b><span>человек</span></div>
+  <div class="stat"><b>{{ generations }}</b><span>поколений</span></div>
+  {% if oldest_year %}<div class="stat"><b>{{ oldest_year }}</b><span>самая ранняя дата рождения</span></div>{% endif %}
+  <div class="stat"><b>{{ family.photos.count }}</b><span>фото и документов</span></div>
+  <div class="stat"><b>{{ family.memberships.count }}</b><span>участников</span></div>
+</div>
+<div class="grid two">
+  <div class="card">
+    <h2>Новые фото</h2>
+    {% if recent_photos %}<div class="gallery">{% for ph in recent_photos %}
+      <a class="ph" href="{{ ph.get_absolute_url }}"><img src="{{ ph.url }}" alt="{{ ph }}" loading="lazy"></a>{% endfor %}</div>
+    {% else %}<p class="muted">Пока нет фотографий.</p>{% endif %}
+    {% if recent_comments %}<h2 style="margin-top:1.2rem">Последние комментарии</h2>
+      {% for c in recent_comments %}<div class="comment"><div class="meta"><b>{{ c.author.name }}</b> · {{ c.created_at|date:"j E Y" }} · <a href="{{ c.target.get_absolute_url }}#comments">{{ c.target }}</a></div>{{ c.text|truncatewords:30 }}</div>{% endfor %}{% endif %}
+  </div>
+  <div class="card">
+    <h2>Изменения</h2>
+    <ul class="activity">{% for a in activity %}
+      <li><span class="muted small">{{ a.created_at|date:"j M, H:i" }}</span> <b>{{ a.user.name|default:"система" }}</b> {{ a.verb }} {% if a.url %}<a href="{{ a.url }}">{{ a.target }}</a>{% else %}{{ a.target }}{% endif %}</li>
+    {% empty %}<li class="muted">Пока ничего</li>{% endfor %}</ul>
+    <p><a href="{% url 'tree:activity' family.slug %}">Вся лента →</a></p>
+    <p class="muted small">Ваша роль: <b>{{ family_role_label }}</b>{% if me %} · вы в древе: <a href="{{ me.get_absolute_url }}">{{ me }}</a>{% endif %}</p>
+  </div>
+</div>
+{% endblock %}

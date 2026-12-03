@@ -1,0 +1,142 @@
+# Демонстрационная семья (все люди вымышлены). Загрузка:
+#   python manage.py import_family examples/demo-family.yaml
+family:
+  slug: demo
+  name: Демо — семья Воронцовых
+  description: |
+    Пример древа: четыре поколения, второй брак, неточные даты.
+    Можно смело править и удалять.
+  root: aleksey-1988
+people:
+  - key: fedor-1898
+    last_name: Воронцов
+    first_name: Фёдор
+    middle_name: Ильич
+    gender: M
+    birth: {date: ок. 1898, place: "д. Ольховка, Тверская губ."}
+    death: {date: 1943, place: под Ржевом}
+    occupation: кузнец
+    bio: |
+      Кузнец в родной деревне. Призван в 1941 году, погиб в 1943-м.
+  - key: praskovya-1902
+    last_name: Воронцова
+    maiden_name: Белова
+    first_name: Прасковья
+    middle_name: Степановна
+    gender: F
+    birth: {date: 1902, place: д. Ольховка}
+    death: {date: 14.02.1979, place: Тверь}
+  - key: nikolay-1925
+    last_name: Воронцов
+    first_name: Николай
+    middle_name: Фёдорович
+    gender: M
+    birth: {date: 03.05.1925, place: д. Ольховка}
+    death: {date: 1998, place: Тверь}
+    occupation: инженер-строитель
+    father: fedor-1898
+    mother: praskovya-1902
+  - key: mariya-1928
+    last_name: Воронцова
+    first_name: Мария
+    middle_name: Фёдоровна
+    gender: F
+    birth: {date: 1928}
+    death: {date: до 2000}
+    father: fedor-1898
+    mother: praskovya-1902
+  - key: valentina-1930
+    last_name: Воронцова
+    maiden_name: Орлова
+    first_name: Валентина
+    middle_name: Петровна
+    gender: F
+    birth: {date: 1930, place: Калинин}
+    death: {date: 2015, place: Тверь}
+    occupation: учитель
+  - key: sergey-1955
+    last_name: Воронцов
+    first_name: Сергей
+    middle_name: Николаевич
+    gender: M
+    birth: {date: 12.08.1955, place: Калинин}
+    living: true
+    father: nikolay-1925
+    mother: valentina-1930
+  - key: olga-1958
+    last_name: Воронцова
+    maiden_name: Смирнова
+    first_name: Ольга
+    middle_name: Ивановна
+    gender: F
+    birth: {date: 1958, place: Москва}
+    living: true
+  - key: irina-1957
+    last_name: Кузнецова
+    first_name: Ирина
+    gender: F
+    birth: {date: 1957}
+    living: true
+  - key: aleksey-1988
+    last_name: Воронцов
+    first_name: Алексей
+    middle_name: Сергеевич
+    gender: M
+    birth: {date: 21.03.1988, place: Москва}
+    living: true
+    father: sergey-1955
+    mother: olga-1958
+  - key: anna-1991
+    last_name: Воронцова
+    first_name: Анна
+    middle_name: Сергеевна
+    gender: F
+    birth: {date: 1991, place: Москва}
+    living: true
+    father: sergey-1955
+    mother: olga-1958
+  - key: dmitriy-1980
+    last_name: Кузнецов
+    first_name: Дмитрий
+    middle_name: Сергеевич
+    gender: M
+    birth: {date: 1980}
+    living: true
+    father: sergey-1955
+    mother: irina-1957
+  - key: elena-1990
+    last_name: Воронцова
+    maiden_name: Лебедева
+    first_name: Елена
+    gender: F
+    birth: {date: 1990}
+    living: true
+  - key: mikhail-2016
+    last_name: Воронцов
+    first_name: Михаил
+    gender: M
+    birth: {date: 2016}
+    living: true
+    father: aleksey-1988
+    mother: elena-1990
+  - key: sofya-2019
+    last_name: Воронцова
+    first_name: Софья
+    gender: F
+    birth: {date: 2019}
+    living: true
+    father: aleksey-1988
+    mother: elena-1990
+partnerships:
+  - partners: [fedor-1898, praskovya-1902]
+    start: {date: ок. 1923, place: д. Ольховка}
+  - partners: [nikolay-1925, valentina-1930]
+    start: {date: 1953}
+  - partners: [sergey-1955, irina-1957]
+    start: {date: 1979}
+    end: {date: 1983}
+    divorced: true
+  - partners: [sergey-1955, olga-1958]
+    start: {date: 1986, place: Москва}
+  - partners: [aleksey-1988, elena-1990]
+    start: {date: 2014}

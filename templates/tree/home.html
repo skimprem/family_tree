@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row" style="margin-bottom:1rem">
+  <h1 style="margin:0">Семьи</h1><div class="spacer"></div>
+  {% if user.is_superuser %}<a class="btn" href="{% url 'tree:yaml_new' %}">Загрузить из YAML</a>{% endif %}
+  {% if user.can_create_families or user.is_superuser %}<a class="btn primary" href="{% url 'tree:family_new' %}">＋ Новая семья</a>{% endif %}
+</div>
+<div class="grid three">
+{% for f in families_list %}
+  <a class="card family-tile" href="{{ f.get_absolute_url }}">
+    <h2>{{ f.name }}</h2>
+    <div class="muted small">{{ f.n_people }} чел. · {{ f.n_photos }} фото</div>
+    {% if f.description %}<p class="small">{{ f.description|truncatewords:30 }}</p>{% endif %}
+  </a>
+{% empty %}
+  <div class="card"><p>Вы пока не состоите ни в одной семье.</p>
+    <p class="muted">Попросите родственников прислать приглашение{% if user.can_create_families %} или создайте свою семью{% endif %}.</p></div>
+{% endfor %}
+</div>
+{% endblock %}

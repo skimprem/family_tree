@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Участники семьи «{{ family.name }}»</h1>
+<div class="card">
+  <p class="muted small"><b>Зритель</b> смотрит древо и фото, пишет комментарии и замечания.
+    <b>Редактор</b> добавляет и меняет людей, фото, связи. <b>Владелец</b> — ещё и управляет участниками и настройками.</p>
+  {% for m, form in rows %}
+  <form method="post" class="member-row">{% csrf_token %}<input type="hidden" name="member" value="{{ m.pk }}">
+    <div><b>{{ m.user.name }}</b><div class="muted small">{{ m.user.username }}{% if m.user == user %} · это вы{% endif %}</div></div>
+    <div><label class="small muted">Роль</label>{{ form.role }}</div>
+    <div><label class="small muted">Это он(а) в древе</label>{{ form.person }}</div>
+    <div class="nowrap"><button class="btn small">Сохранить</button>
+      <button class="btn small danger" name="remove" value="1" data-confirm="Убрать {{ m.user.name }} из семьи?">Убрать</button></div>
+  </form>
+  {% endfor %}
+</div>
+<div class="grid two" style="margin-top:1rem">
+  <div class="card">
+    <h2>Пригласить по ссылке</h2>
+    <p class="muted small">Новый человек по ссылке создаст логин и пароль; у кого уже есть аккаунт — просто вступит в семью.</p>
+    <form method="post">{% csrf_token %}<div class="form-grid">{% include "_form.html" with form=inv_form %}</div>
+      <button class="btn primary" name="invite" value="1">Создать ссылку</button></form>
+    {% for inv in invitations %}
+    <div style="margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--border)">
+      <div class="small"><b>{{ inv.note|default:"Приглашение" }}</b> · {{ inv.get_role_display|truncatewords:1 }} · до {{ inv.expires_at|date:"j E" }} · использовано {{ inv.uses }}/{{ inv.max_uses }}</div>
+      <div class="copy-field"><input type="text" readonly id="inv{{ inv.pk }}" value="{{ request.scheme }}://{{ request.get_host }}{% url 'tree:invite' inv.token %}">
+        <button class="btn small" type="button" data-copy="inv{{ inv.pk }}">Копировать</button>
+        <form method="post" class="inline-form">{% csrf_token %}<button class="btn small danger" name="revoke" value="{{ inv.pk }}">✕</button></form></div>
+    </div>{% endfor %}
+  </div>
+  <div class="card">
+    <h2>Добавить существующего пользователя</h2>
+    <form method="post">{% csrf_token %}{% include "_form.html" with form=add_form %}
+      <button class="btn primary" name="add" value="1">Добавить</button></form>
+  </div>
+</div>
+{% endblock %}

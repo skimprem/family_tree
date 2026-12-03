@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Настройки семьи</h1>
+<div class="card" style="max-width:760px">
+  <form method="post">{% csrf_token %}{% include "_form.html" %}<button class="btn primary">Сохранить</button></form>
+</div>
+<div class="card" style="max-width:760px">
+  <h2>Резервная копия</h2>
+  <p class="muted small">Архив содержит YAML со всеми людьми, связями, описаниями фото и сами оригиналы фото.
+    GEDCOM — стандартный формат генеалогических программ (без фото).</p>
+  <a class="btn" href="{% url 'tree:export_zip' family.slug %}">Скачать архив</a>
+  <a class="btn" href="{% url 'tree:export_yaml' family.slug %}">Только YAML</a>
+  <a class="btn" href="{% url 'tree:export_gedcom' family.slug %}">GEDCOM</a>
+</div>
+<div class="card" style="max-width:760px;border-color:var(--danger)">
+  <h2>Удалить семью</h2>
+  <p class="small">Будут удалены все люди, фото, комментарии. Сначала скачайте архив. Для подтверждения введите адрес семьи: <b>{{ family.slug }}</b></p>
+  <form method="post" class="row">{% csrf_token %}<input type="text" name="confirm" style="width:220px"><button class="btn danger" name="delete" value="1">Удалить навсегда</button></form>
+</div>
+{% endblock %}

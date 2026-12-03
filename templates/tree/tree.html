@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% load static %}
+{% block main_class %}wide{% endblock %}
+{% block footer %}{% endblock %}
+{% block head %}<style>main.wide{height:calc(100vh - 52px)}</style>{% endblock %}
+{% block content %}
+<div class="tree-toolbar">
+  <div class="seg" id="view-seg">
+    <button data-view="hourglass" title="Предки сверху, потомки снизу">Песочные часы</button>
+    <button data-view="descendants" title="Все потомки выбранного человека">Потомки</button>
+    <button data-view="fan" title="Круговая диаграмма предков">Веер предков</button>
+  </div>
+  <label class="small muted" style="margin:0">Предки <select id="gen-up">{% for n in "123456789" %}<option{% if n == "4" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <label class="small muted" style="margin:0">Потомки <select id="gen-down">{% for n in "123456789" %}<option{% if n == "3" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <div class="search-box"><input type="search" id="tree-search" placeholder="Найти человека…" autocomplete="off"><div class="search-results" hidden></div></div>
+  <div class="spacer"></div>
+  {% if can_edit %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}">＋ Человек</a>{% endif %}
+</div>
+<div class="tree-wrap" id="tree"
+     data-src="{% url 'tree:tree_json' family.slug %}"
+     data-focus="{{ focus.pk|default:'' }}" data-view="{{ view }}"
+     data-new-url="{% url 'tree:person_new' family.slug %}">
+  {% if not focus %}
+  <div class="tree-empty"><p class="muted">В древе пока никого нет.</p>
+    {% if can_edit %}<a class="btn primary" href="{% url 'tree:person_new' family.slug %}">Добавить первого человека</a>{% endif %}</div>
+  {% endif %}
+  <div class="tree-zoom">
+    <button class="btn" data-zoom="in" title="Приблизить">＋</button>
+    <button class="btn" data-zoom="out" title="Отдалить">－</button>
+    <button class="btn" data-zoom="fit" title="Показать всё">⤢</button>
+    <button class="btn" data-zoom="center" title="К выбранному человеку">◎</button>
+  </div>
+  <div class="tree-panel" hidden></div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/tree.js' %}"></script>{% endblock %}

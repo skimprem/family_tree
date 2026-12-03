@@ -1,0 +1,69 @@
+{% extends "base.html" %}{% load family_tags %}
+{% block title %}{{ person.full_name }} · {{ family.name }}{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="person-head">
+    {% if person.avatar_id %}<a href="{{ person.avatar.get_absolute_url }}"><img class="avatar big" src="{% url 'tree:avatar' person.pk person.avatar_id %}" alt=""></a>
+    {% else %}<span class="avatar big {{ person|gender_class }}">{{ person.first_name|default:person.last_name|first|upper }}</span>{% endif %}
+    <div style="flex:1;min-width:260px">
+      <h1>{{ person.full_name }}</h1>
+      <div class="muted">{{ person.lifespan }}{% if person.age is not None %} · {% if person.is_living %}{{ person.age }} лет{% else %}прожил{% if person.gender == "F" %}а{% endif %} {{ person.age }} лет{% endif %}{% endif %}{% if person.occupation %} · {{ person.occupation }}{% endif %}</div>
+      <dl class="facts">
+        {% if person.birth_date or person.birth_place %}<dt>Рождение</dt><dd>{{ person.birth.display|default:person.birth_date }}{% if person.birth_place %}, {{ person.birth_place }}{% endif %}</dd>{% endif %}
+        {% if person.death_date or person.death_place %}<dt>Смерть</dt><dd>{{ person.death.display|default:person.death_date }}{% if person.death_place %}, {{ person.death_place }}{% endif %}</dd>{% endif %}
+        {% if person.burial_place %}<dt>Похоронен{% if person.gender == "F" %}а{% endif %}</dt><dd>{{ person.burial_place }}</dd>{% endif %}
+      </dl>
+      <div class="row">
+        <a class="btn primary" href="{% url 'tree:tree' family.slug %}?focus={{ person.key }}">Показать в древе</a>
+        {% if can_edit %}<a class="btn" href="{% url 'tree:person_edit' family.slug person.key %}">Редактировать</a>
+        <a class="btn" href="{% url 'tree:photo_upload' family.slug %}?person={{ person.key }}">＋ Фото</a>{% endif %}
+        <form method="post" action="{% url 'tree:set_me' family.slug %}" class="inline-form">{% csrf_token %}<button class="btn small" name="person" value="{{ person.pk }}" style="font-size:.85rem;color:var(--text)">Это я</button></form>
+      </div>
+      {% if linked %}<p class="small">Этот человек есть и в древе <a href="{{ linked.get_absolute_url }}">«{{ linked.family.name }}»</a>.</p>{% endif %}
+      {% for b in backlinks %}<p class="small">Также в древе <a href="{{ b.get_absolute_url }}">«{{ b.family.name }}»</a>.</p>{% endfor %}
+    </div>
+  </div>
+</div>
+
+<div class="grid two" style="margin-top:1rem">
+  <div class="card">
+    <div class="relgroup"><h3>Родители</h3>
+      {% if person.father %}{% person_chip person.father "отец" %}{% endif %}
+      {% if person.mother %}{% person_chip person.mother "мать" %}{% endif %}
+      {% if can_edit %}{% if not person.father %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}?rel=father&of={{ person.key }}">＋ отец</a>{% endif %}
+      {% if not person.mother %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}?rel=mother&of={{ person.key }}">＋ мать</a>{% endif %}{% endif %}
+      {% if not person.father and not person.mother and not can_edit %}<span class="muted">не указаны</span>{% endif %}
+    </div>
+    <div class="relgroup"><h3>Супруги и дети</h3>
+      {% for item in partnerships %}<div class="union-box">
+        {% person_chip item.partner item.union.get_kind_display|lower %}
+        <div class="muted small">{% if item.union.start_date %}с {{ item.union.start_date }}{% if item.union.start_place %}, {{ item.union.start_place }}{% endif %}{% endif %}{% if item.union.divorced or item.union.end_date %} · {% if item.union.divorced %}развод{% else %}до{% endif %} {{ item.union.end_date }}{% endif %}
+          {% if can_edit %} · <a href="{% url 'tree:union_edit' family.slug person.key item.union.pk %}">изменить</a>{% endif %}</div>
+        {% if item.union.note %}<div class="small">{{ item.union.note }}</div>{% endif %}
+        <div style="margin-top:.4rem">{% for c in item.children %}{% person_chip c %}{% endfor %}</div>
+      </div>{% endfor %}
+      {% if other_children %}<div class="union-box"><div class="muted small">дети{% if partnerships %} (второй родитель не указан){% endif %}</div>{% for c in other_children %}{% person_chip c %}{% endfor %}</div>{% endif %}
+      {% if can_edit %}<div class="row"><a class="btn small" href="{% url 'tree:person_new' family.slug %}?rel=partner&of={{ person.key }}">＋ новый супруг(а)</a>
+        <a class="btn small" href="{% url 'tree:union_new' family.slug person.key %}">＋ союз с человеком из древа</a>
+        <a class="btn small" href="{% url 'tree:person_new' family.slug %}?rel=child&of={{ person.key }}">＋ ребёнок</a></div>{% endif %}
+    </div>
+    <div class="relgroup"><h3>Братья и сёстры</h3>
+      {% for s in siblings %}{% person_chip s %}{% empty %}<span class="muted">не указаны</span>{% endfor %}
+      {% if can_edit and person.father or can_edit and person.mother %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}?rel=sibling&of={{ person.key }}">＋ брат / сестра</a>{% endif %}
+    </div>
+  </div>
+  <div class="card">
+    <h2>Биография</h2>
+    {% if person.bio %}<div class="bio">{{ person.bio|markdown }}</div>{% else %}<p class="muted">Пока не написана.{% if can_edit %} <a href="{% url 'tree:person_edit' family.slug person.key %}">Добавить</a>{% else %} Можно оставить воспоминание в комментариях ниже.{% endif %}</p>{% endif %}
+  </div>
+</div>
+
+<div class="card" style="margin-top:1rem">
+  <div class="row"><h2 style="margin:0">Фото и документы</h2><div class="spacer"></div>
+    {% if photos %}<a href="{% url 'tree:gallery' family.slug %}?person={{ person.key }}">все →</a>{% endif %}</div>
+  {% if photos %}<div class="gallery" style="margin-top:.8rem">{% for ph in photos %}
+    <a class="ph" href="{{ ph.get_absolute_url }}"><img src="{{ ph.url }}" alt="{{ ph }}" loading="lazy"><div class="cap">{{ ph.title|default:"" }}<div class="muted">{{ ph.date_display }}</div></div></a>{% endfor %}</div>
+  {% else %}<p class="muted">Пока нет.</p>{% endif %}
+</div>
+<div style="margin-top:1rem">{% include "tree/_comments.html" %}</div>
+{% endblock %}

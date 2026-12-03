@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card" style="max-width:640px">
+  <h1>Новая семья</h1>
+  <p class="muted">Вы станете владельцем: сможете приглашать родственников и назначать им роли.</p>
+  <form method="post">{% csrf_token %}{% include "_form.html" %}<button class="btn primary">Создать</button></form>
+</div>
+{% endblock %}

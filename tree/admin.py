@@ -1,0 +1,63 @@
+from django.contrib import admin
+
+from .models import Activity, Comment, Family, Invitation, Membership, Partnership, Person, Photo, PhotoTag
+
+
+class MembershipInline(admin.TabularInline):
+    model = Membership
+    extra = 0
+    autocomplete_fields = ["user"]
+    raw_id_fields = ["person"]
+
+
+@admin.register(Family)
+class FamilyAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug", "created_by", "created_at")
+    prepopulated_fields = {"slug": ("name",)}
+    inlines = [MembershipInline]
+    raw_id_fields = ["root_person"]
+
+
+@admin.register(Person)
+class PersonAdmin(admin.ModelAdmin):
+    list_display = ("full_name", "family", "key", "birth_date", "death_date", "gender")
+    list_filter = ("family", "gender", "is_living")
+    search_fields = ("last_name", "first_name", "middle_name", "maiden_name", "key")
+    raw_id_fields = ["father", "mother", "avatar", "linked_person"]
+
+
+@admin.register(Partnership)
+class PartnershipAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "family", "kind", "start_date", "divorced")
+    list_filter = ("family",)
+    raw_id_fields = ["person1", "person2"]
+
+
+class TagInline(admin.TabularInline):
+    model = PhotoTag
+    extra = 0
+    raw_id_fields = ["person"]
+
+
+@admin.register(Photo)
+class PhotoAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "family", "kind", "date", "uploaded_by", "uploaded_at")
+    list_filter = ("family", "kind")
+    search_fields = ("title", "place", "key")
+    inlines = [TagInline]
+
+
+@admin.register(Comment)
+class CommentAdmin(admin.ModelAdmin):
+    list_display = ("text", "family", "author", "is_note", "resolved", "created_at")
+    list_filter = ("family", "is_note", "resolved")
+
+
+admin.site.register(Membership)
+admin.site.register(Invitation)
+
+
+@admin.register(Activity)
+class ActivityAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "family", "user", "verb", "target")
+    list_filter = ("family",)

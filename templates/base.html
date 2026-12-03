@@ -1,0 +1,75 @@
+{% load static %}<!DOCTYPE html>
+<html lang="ru" data-theme="{{ theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}{% if family %}{{ family.name }} · {% endif %}Семейное древо{% endblock %}</title>
+  <link rel="icon" href="{% static 'img/favicon.svg' %}" type="image/svg+xml">
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+{% if user.is_authenticated %}
+<header class="topbar">
+  <div class="in">
+    <a class="brand" href="{% url 'tree:home' %}?all=1" title="Все семьи">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="6" r="3.2"/><circle cx="7" cy="17" r="3.2"/><circle cx="25" cy="17" r="3.2"/><circle cx="16" cy="27" r="3.2"/><path d="M16 9.2v5M16 14.2H7v-.4M16 14.2h9v-.4M7 20.2v2.5h9v1.1M25 20.2v2.5h-9"/></svg>
+      <span>{% if family %}{{ family.name }}{% else %}Семейное древо{% endif %}</span>
+    </a>
+    {% if family %}
+    {% with u=request.resolver_match.url_name %}
+    <nav class="nav">
+      <a href="{% url 'tree:tree' family.slug %}" class="{% if u == 'tree' %}active{% endif %}">Древо</a>
+      <a href="{% url 'tree:people' family.slug %}" class="{% if u == 'people' or u == 'person' %}active{% endif %}">Люди</a>
+      <a href="{% url 'tree:gallery' family.slug %}" class="{% if u == 'gallery' or u == 'photo' %}active{% endif %}">Фото и документы</a>
+      <a href="{% url 'tree:family' family.slug %}" class="{% if u == 'family' %}active{% endif %}">О семье</a>
+      {% if can_edit %}<a href="{% url 'tree:notes' family.slug %}" class="{% if u == 'notes' %}active{% endif %}">Замечания {% if open_notes %}<span class="badge">{{ open_notes }}</span>{% endif %}</a>{% endif %}
+    </nav>
+    {% endwith %}
+    {% else %}<div class="spacer"></div>{% endif %}
+    <details class="menu">
+      <summary title="Тема оформления">🎨</summary>
+      <div class="dropdown">
+        <div class="label">Тема</div>
+        {% for code, label in themes %}
+        <form method="post" action="{% url 'set_theme' %}">{% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button name="theme" value="{{ code }}" data-theme-pick="{{ code }}">
+            <span class="theme-dot" data-theme="{{ code }}" style="background: var(--accent)"></span>{{ label }}{% if code == theme %} ✓{% endif %}</button>
+        </form>
+        {% endfor %}
+      </div>
+    </details>
+    <details class="menu">
+      <summary>{{ user.name }} ▾</summary>
+      <div class="dropdown">
+        {% if my_families %}<div class="label">Мои семьи</div>
+          {% for f in my_families %}<a href="{{ f.get_absolute_url }}">{{ f.name }}</a>{% endfor %}<hr>{% endif %}
+        {% if user.can_create_families or user.is_superuser %}<a href="{% url 'tree:family_new' %}">＋ Новая семья</a>{% endif %}
+        {% if family %}
+          {% if can_manage %}<a href="{% url 'tree:members' family.slug %}">Участники и приглашения</a>
+          <a href="{% url 'tree:settings' family.slug %}">Настройки семьи</a>{% endif %}
+          <a href="{% url 'tree:activity' family.slug %}">Лента изменений</a>
+          {% if can_edit %}<a href="{% url 'tree:export_zip' family.slug %}">Скачать архив (YAML + фото)</a>
+          <a href="{% url 'tree:export_gedcom' family.slug %}">Экспорт GEDCOM</a>{% endif %}
+          {% if user.is_superuser %}<a href="{% url 'tree:yaml' family.slug %}">Редактор YAML</a>{% endif %}
+        {% endif %}
+        <hr>
+        <a href="{% url 'profile' %}">Профиль и пароль</a>
+        {% if user.is_superuser %}<a href="{% url 'admin:index' %}">Администрирование</a>{% endif %}
+        <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>Выйти</button></form>
+      </div>
+    </details>
+  </div>
+</header>
+{% endif %}
+<main class="{% block main_class %}{% endblock %}">
+  {% if messages %}<ul class="messages">{% for m in messages %}<li class="{{ m.tags }}">{{ m }}</li>{% endfor %}</ul>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+{% block footer %}<footer>Семейное древо · только для своих</footer>{% endblock %}
+<script src="{% static 'js/app.js' %}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

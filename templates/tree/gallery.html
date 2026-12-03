@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row" style="margin-bottom:1rem">
+  <h1 style="margin:0">{% if person %}Фото: {{ person.full_name }}{% else %}Фото и документы{% endif %}</h1>
+  <form class="row" method="get" style="margin:0">
+    {% if person %}<input type="hidden" name="person" value="{{ person.key }}">{% endif %}
+    <input type="search" name="q" value="{{ q }}" placeholder="Название, место…" style="width:200px">
+    <select name="kind" onchange="this.form.submit()" style="width:auto"><option value="">Все</option>
+      {% for code, label in kinds %}<option value="{{ code }}"{% if code == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    {% if can_edit %}<label class="check small" style="margin:0;font-weight:normal"><input type="checkbox" name="untagged" value="1" onchange="this.form.submit()"{% if request.GET.untagged %} checked{% endif %}> без отметок</label>{% endif %}
+  </form>
+  <div class="spacer"></div>
+  {% if can_edit %}<a class="btn primary" href="{% url 'tree:photo_upload' family.slug %}{% if person %}?person={{ person.key }}{% endif %}">＋ Загрузить</a>{% endif %}
+</div>
+<div class="gallery">
+{% for ph in page %}
+  <a class="ph" href="{{ ph.get_absolute_url }}"><img src="{{ ph.url }}" alt="{{ ph }}" loading="lazy">
+    <div class="cap">{{ ph.title|default:"Без названия" }}<div class="muted">{{ ph.date_display }}{% if ph.place %} · {{ ph.place }}{% endif %}</div></div></a>
+{% empty %}<p class="muted">Здесь пока пусто.</p>{% endfor %}
+</div>
+{% include "tree/_pagination.html" %}
+{% endblock %}

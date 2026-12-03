@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Подтверждение входа{% endblock %}
+{% block content %}
+<div class="login-box"><div class="card">
+  <h1>Подтверждение входа</h1>
+  <p class="muted">{{ factor.hint }}</p>
+  <form method="post">{% csrf_token %}{% include "_form.html" %}
+    <button class="btn primary">Подтвердить</button> <a href="{% url 'login' %}" class="btn">Отмена</a>
+  </form>
+</div></div>
+{% endblock %}

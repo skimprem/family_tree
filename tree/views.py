@@ -1,0 +1,307 @@
+from django.contrib import messages
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Count, F, Q
+from django.http import Http404, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_POST
+
+from .access import get_family
+from .forms import CommentForm, FamilyForm, PartnershipForm, PersonForm
+from .models import Activity, Comment, Family, Membership, Partnership, Person, log
+
+
+def home(request):
+    user = request.user
+    families = Family.objects.all() if user.is_superuser else user.families.all()
+    families = families.annotate(n_people=Count("people", distinct=True), n_photos=Count("photos", distinct=True))
+    if families.count() == 1 and not request.GET.get("all") and not user.can_create_families:
+        return redirect(families.first())
+    return render(request, "tree/home.html", {"families_list": families})
+
+
+def family_create(request):
+    if not (request.user.can_create_families or request.user.is_superuser):
+        messages.error(request, "Создавать семьи вам пока не разрешено — обратитесь к администратору")
+        return redirect("tree:home")
+    form = FamilyForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            family = form.save(commit=False)
+            family.created_by = request.user
+            family.save()
+            Membership.objects.create(family=family, user=request.user, role="owner")
+            log(family, request.user, "создал(а) семью", family)
+        messages.success(request, "Семья создана. Добавьте первого человека — например, себя.")
+        return redirect("tree:person_new", family.slug)
+    return render(request, "tree/family_form.html", {"form": form})
+
+
+def family_detail(request, slug):
+    family = get_family(request, slug)
+    stats = family.people.aggregate(
+        total=Count("id"), living=Count("id", filter=Q(is_living=True)),
+        men=Count("id", filter=Q(gender="M")), women=Count("id", filter=Q(gender="F")))
+    years = family.people.exclude(birth_sort=None).order_by("birth_sort").values_list("birth_sort", flat=True)
+    oldest = years.first()
+    generations = _generations(family)
+    my = Membership.objects.filter(family=family, user=request.user).select_related("person").first()
+    return render(request, "tree/family.html", {
+        "stats": stats, "oldest_year": oldest // 10000 if oldest else None, "generations": generations,
+        "recent_photos": family.photos.order_by("-uploaded_at")[:8],
+        "activity": family.activity.select_related("user")[:10],
+        "recent_comments": [c for c in family.comments.filter(is_note=False).select_related(
+            "author", "person", "photo").order_by("-created_at")[:5]],
+        "me": my.person if my else None,
+    })
+
+
+def _generations(family):
+    parents = {pk: (f, m) for pk, f, m in family.people.values_list("pk", "father_id", "mother_id")}
+    depth = {}
+
+    def d(pk, guard=0):
+        if pk in depth:
+            return depth[pk]
+        f, m = parents.get(pk, (None, None))
+        val = 1 + max([d(x, guard + 1) for x in (f, m) if x and x in parents and guard < 200] or [0])
+        depth[pk] = val
+        return val
+
+    return max((d(pk) for pk in parents), default=0)
+
+
+def tree_view(request, slug):
+    family = get_family(request, slug)
+    focus = request.GET.get("focus")
+    person = family.people.filter(key=focus).first() if focus else None
+    if person is None:
+        me = Membership.objects.filter(family=family, user=request.user).values_list("person__key", flat=True).first()
+        person = (family.root_person or family.people.filter(key=me).first() or
+                  family.people.order_by(F("birth_sort").desc(nulls_last=True)).first())
+    return render(request, "tree/tree.html", {
+        "focus": person, "view": request.GET.get("view", "hourglass"),
+    })
+
+
+def tree_json(request, slug):
+    """Всё древо одним запросом: раскладку считает браузер, сервер только отдаёт данные."""
+    family = get_family(request, slug)
+    people = []
+    for p in family.people.all().order_by(F("birth_sort").asc(nulls_last=True), "child_order", "pk"):
+        people.append({
+            "id": p.pk, "key": p.key, "name": p.short_name, "surname": p.last_name or p.maiden_name,
+            "full": p.full_name, "g": p.gender, "years": p.lifespan, "living": p.is_living,
+            "f": p.father_id, "m": p.mother_id,
+            "img": reverse("tree:avatar", args=[p.pk, p.avatar_id]) if p.avatar_id else None,
+            "url": p.get_absolute_url(),
+        })
+    unions = [[u.person1_id, u.person2_id, u.divorced] for u in family.partnerships.all()]
+    return JsonResponse({"people": people, "unions": unions,
+                         "root": family.root_person_id, "can_edit": family.can_edit(request.user)})
+
+
+def people_list(request, slug):
+    family = get_family(request, slug)
+    qs = family.people.select_related("father", "mother")
+    q = request.GET.get("q", "").strip()
+    if q:
+        for word in q.lower().replace("ё", "е").split():
+            qs = qs.filter(search_text__contains=word)
+    sort = request.GET.get("sort", "name")
+    qs = {"birth": qs.order_by(F("birth_sort").asc(nulls_last=True)),
+          "-birth": qs.order_by(F("birth_sort").desc(nulls_last=True)),
+          "updated": qs.order_by("-updated_at")}.get(sort, qs)
+    if request.headers.get("Accept") == "application/json":
+        return JsonResponse({"results": [{"id": p.pk, "key": p.key, "name": p.full_name, "years": p.lifespan,
+                                          "url": p.get_absolute_url()} for p in qs[:20]]})
+    page = Paginator(qs, 60).get_page(request.GET.get("page"))
+    return render(request, "tree/people.html", {"page": page, "q": q, "sort": sort})
+
+
+def person_detail(request, slug, key):
+    family = get_family(request, slug)
+    person = get_object_or_404(Person.objects.select_related("father", "mother", "avatar", "linked_person__family"),
+                               family=family, key=key)
+    partnerships = []
+    children = list(person.children().select_related("father", "mother"))
+    used = set()
+    for u in person.partnerships():
+        other = u.other(person)
+        kids = [c for c in children if other.pk in (c.father_id, c.mother_id)]
+        used |= {c.pk for c in kids}
+        partnerships.append({"union": u, "partner": other, "children": kids})
+    other_children = [c for c in children if c.pk not in used]
+    linked = person.linked_person if person.linked_person and person.linked_person.family.can_view(
+        request.user) else None
+    backlinks = [p for p in Person.objects.filter(linked_person=person).select_related("family")
+                 if p.family.can_view(request.user)]
+    comments = [c for c in person.comments.select_related("author") if c.visible_to(request.user, family)]
+    return render(request, "tree/person.html", {
+        "person": person, "partnerships": partnerships, "other_children": other_children,
+        "siblings": person.siblings(), "photos": person.photos.all()[:24],
+        "linked": linked, "backlinks": backlinks, "comments": comments, "comment_form": CommentForm(),
+    })
+
+
+RELATIONS = {
+    "father": "отца", "mother": "мать", "child": "ребёнка", "partner": "супруга(у)", "sibling": "брата или сестру",
+}
+
+
+def person_edit(request, slug, key=None):
+    family = get_family(request, slug, "edit")
+    person = get_object_or_404(Person, family=family, key=key) if key else None
+    rel, of_key = request.GET.get("rel"), request.GET.get("of")
+    anchor = family.people.filter(key=of_key).first() if of_key and rel in RELATIONS else None
+    initial = {}
+    if anchor and not person:
+        initial = _initial_for_relation(rel, anchor)
+    form = PersonForm(request.POST or None, instance=person, initial=initial, family=family, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            new = form.save(commit=False)
+            if not new.pk:
+                new.created_by = request.user
+            new.save()
+            if anchor and not person:
+                _attach_relation(rel, anchor, new)
+            log(family, request.user, "изменил(а)" if person else "добавил(а)", new)
+        messages.success(request, "Сохранено")
+        if "add_another" in request.POST:
+            return redirect(reverse("tree:person_new", args=[slug]) + f"?rel=child&of={new.key}")
+        return redirect(new)
+    return render(request, "tree/person_form.html", {
+        "form": form, "person": person, "anchor": anchor, "rel_label": RELATIONS.get(rel), "rel": rel,
+    })
+
+
+def _initial_for_relation(rel, anchor):
+    if rel == "father":
+        return {"gender": "M", "last_name": anchor.last_name if anchor.gender == "M" else ""}
+    if rel == "mother":
+        return {"gender": "F"}
+    if rel == "child":
+        data = {"father": anchor.pk} if anchor.gender == "M" else ({"mother": anchor.pk} if anchor.gender == "F" else {})
+        partners = anchor.partners()
+        if len(partners) == 1:
+            other = partners[0]
+            data.update({"father": other.pk} if other.gender == "M" else (
+                {"mother": other.pk} if other.gender == "F" else {}))
+        father = anchor if anchor.gender == "M" else next((p for p in partners if p.gender == "M"), None)
+        if father and len(partners) <= 1:
+            data["last_name"] = father.last_name
+        return data
+    if rel == "sibling":
+        return {"father": anchor.father_id, "mother": anchor.mother_id,
+                "last_name": anchor.father.last_name if anchor.father else ""}
+    if rel == "partner":
+        return {"gender": {"M": "F", "F": "M"}.get(anchor.gender, "U")}
+    return {}
+
+
+def _attach_relation(rel, anchor, new):
+    if rel == "father" and not anchor.father_id:
+        anchor.father = new
+        anchor.save(update_fields=["father"])
+    elif rel == "mother" and not anchor.mother_id:
+        anchor.mother = new
+        anchor.save(update_fields=["mother"])
+    elif rel == "partner":
+        Partnership.objects.get_or_create(family=anchor.family, person1=anchor, person2=new)
+    # Родителей у других родителей ребёнка тоже связать браком, если их ещё не связали
+    if rel in ("father", "mother"):
+        other = anchor.mother if rel == "father" else anchor.father
+        if other and not Partnership.objects.filter(
+                Q(person1=other, person2=new) | Q(person1=new, person2=other)).exists():
+            Partnership.objects.create(family=anchor.family, person1=new if rel == "father" else other,
+                                       person2=other if rel == "father" else new)
+
+
+@require_POST
+def person_delete(request, slug, key):
+    family = get_family(request, slug, "edit")
+    person = get_object_or_404(Person, family=family, key=key)
+    name = str(person)
+    if family.root_person_id == person.pk:
+        family.root_person = None
+        family.save(update_fields=["root_person"])
+    person.delete()
+    log(family, request.user, "удалил(а)", target=name)
+    messages.success(request, f"{name} — удалён(а) из древа")
+    return redirect("tree:people", slug)
+
+
+def partnership_edit(request, slug, key, pk=None):
+    family = get_family(request, slug, "edit")
+    person = get_object_or_404(Person, family=family, key=key)
+    union = get_object_or_404(Partnership, family=family, pk=pk) if pk else None
+    form = PartnershipForm(request.POST or None, instance=union, person=person,
+                           initial={"person2": request.GET.get("with")})
+    if request.method == "POST":
+        if "delete" in request.POST and union:
+            union.delete()
+            log(family, request.user, "удалил(а) союз", person)
+            return redirect(person)
+        if form.is_valid():
+            form.save()
+            log(family, request.user, "изменил(а) союз" if union else "добавил(а) союз", person)
+            return redirect(person)
+    return render(request, "tree/partnership_form.html", {"form": form, "person": person, "union": union})
+
+
+# ---------------------------------------------------------------- комментарии
+@require_POST
+def comment_add(request, slug):
+    family = get_family(request, slug)
+    form = CommentForm(request.POST)
+    person = family.people.filter(pk=request.POST.get("person")).first()
+    photo = family.photos.filter(pk=request.POST.get("photo")).first()
+    if not (person or photo):
+        raise Http404
+    target = person or photo
+    if form.is_valid():
+        c = form.save(commit=False)
+        c.family, c.person, c.photo, c.author = family, person, photo, request.user
+        c.save()
+        log(family, request.user, "оставил(а) замечание к" if c.is_note else "прокомментировал(а)", target)
+        messages.success(request, "Замечание отправлено редакторам" if c.is_note else "Комментарий добавлен")
+    return redirect(target.get_absolute_url() + "#comments")
+
+
+@require_POST
+def comment_action(request, slug, pk):
+    family = get_family(request, slug)
+    c = get_object_or_404(Comment, family=family, pk=pk)
+    action = request.POST.get("action")
+    if action == "delete" and (c.author_id == request.user.pk or family.can_manage(request.user)):
+        c.delete()
+    elif action in ("resolve", "reopen") and c.is_note and family.can_edit(request.user):
+        c.resolved = action == "resolve"
+        c.resolved_by = request.user if c.resolved else None
+        c.save(update_fields=["resolved", "resolved_by"])
+    else:
+        messages.error(request, "Недостаточно прав")
+    nxt = request.POST.get("next")
+    if nxt and nxt.startswith("/"):
+        return redirect(nxt)
+    return redirect(c.target.get_absolute_url() + "#comments")
+
+
+def notes(request, slug):
+    family = get_family(request, slug)
+    qs = family.comments.filter(is_note=True).select_related("author", "person", "photo", "resolved_by")
+    if not family.can_edit(request.user):
+        qs = qs.filter(author=request.user)
+    show = request.GET.get("show", "open")
+    if show == "open":
+        qs = qs.filter(resolved=False)
+    return render(request, "tree/notes.html", {"notes": qs.order_by("-created_at"), "show": show})
+
+
+def activity(request, slug):
+    family = get_family(request, slug)
+    page = Paginator(Activity.objects.filter(family=family).select_related("user"), 50).get_page(
+        request.GET.get("page"))
+    return render(request, "tree/activity.html", {"page": page})

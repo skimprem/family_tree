@@ -1,0 +1,91 @@
+"""Выгрузка в GEDCOM 5.5.1 — стандартный формат обмена генеалогическими данными
+(открывается в MyHeritage, Gramps, GenoPro, Ancestry и т.д.)."""
+from django.utils import timezone
+
+from . import dates
+
+
+def _date(text):
+    d = dates.safe_parse(text)
+    return d.gedcom() if d else (text or "")
+
+
+def export(family) -> str:
+    lines = ["0 HEAD", "1 SOUR FAMILY_TREE", "2 NAME Family Tree", "1 GEDC", "2 VERS 5.5.1",
+             "2 FORM LINEAGE-LINKED", "1 CHAR UTF-8", f"1 DATE {timezone.localdate():%d %b %Y}".upper()]
+    people = list(family.people.all())
+    ids = {p.pk: f"@I{p.pk}@" for p in people}
+    # Семьи GEDCOM (FAM) = союзы + пары родителей детей, у которых союз не записан
+    fams = {}
+    for u in family.partnerships.all():
+        a, b = u.person1, u.person2
+        husb, wife = (a, b) if a.gender != "F" else (b, a)
+        fams[frozenset((a.pk, b.pk))] = {"husb": husb.pk, "wife": wife.pk, "union": u, "children": []}
+    for p in people:
+        if not (p.father_id or p.mother_id):
+            continue
+        key = frozenset(x for x in (p.father_id, p.mother_id) if x)
+        fam = fams.setdefault(key, {"husb": p.father_id, "wife": p.mother_id, "union": None, "children": []})
+        fam["children"].append(p.pk)
+    fam_ids = {k: f"@F{i}@" for i, k in enumerate(fams, 1)}
+
+    for p in people:
+        lines.append(f"0 {ids[p.pk]} INDI")
+        surname = p.maiden_name or p.last_name
+        given = " ".join(x for x in (p.first_name, p.middle_name) if x)
+        lines.append(f"1 NAME {given} /{surname}/".strip())
+        if p.first_name:
+            lines.append(f"2 GIVN {given}")
+        if surname:
+            lines.append(f"2 SURN {surname}")
+        if p.maiden_name and p.last_name and p.maiden_name != p.last_name:
+            lines += [f"1 NAME {given} /{p.last_name}/", "2 TYPE married"]
+        lines.append(f"1 SEX {p.gender}")
+        if p.birth_date or p.birth_place:
+            lines.append("1 BIRT")
+            if p.birth_date:
+                lines.append(f"2 DATE {_date(p.birth_date)}")
+            if p.birth_place:
+                lines.append(f"2 PLAC {p.birth_place}")
+        if p.death_date or p.death_place or not p.is_living:
+            if p.death_date or p.death_place:
+                lines.append("1 DEAT")
+                if p.death_date:
+                    lines.append(f"2 DATE {_date(p.death_date)}")
+                if p.death_place:
+                    lines.append(f"2 PLAC {p.death_place}")
+        if p.burial_place:
+            lines += ["1 BURI", f"2 PLAC {p.burial_place}"]
+        if p.occupation:
+            lines.append(f"1 OCCU {p.occupation}")
+        if p.bio:
+            for i, chunk in enumerate(p.bio.splitlines() or [""]):
+                lines.append(f"{'1 NOTE' if i == 0 else '2 CONT'} {chunk}".rstrip())
+        for k, fid in fam_ids.items():
+            fam = fams[k]
+            if p.pk in (fam["husb"], fam["wife"]):
+                lines.append(f"1 FAMS {fid}")
+            if p.pk in fam["children"]:
+                lines.append(f"1 FAMC {fid}")
+    for k, fid in fam_ids.items():
+        fam = fams[k]
+        lines.append(f"0 {fid} FAM")
+        if fam["husb"]:
+            lines.append(f"1 HUSB {ids[fam['husb']]}")
+        if fam["wife"]:
+            lines.append(f"1 WIFE {ids[fam['wife']]}")
+        for c in fam["children"]:
+            lines.append(f"1 CHIL {ids[c]}")
+        u = fam["union"]
+        if u and (u.start_date or u.start_place or u.kind == "marriage"):
+            lines.append("1 MARR")
+            if u.start_date:
+                lines.append(f"2 DATE {_date(u.start_date)}")
+            if u.start_place:
+                lines.append(f"2 PLAC {u.start_place}")
+        if u and (u.divorced or u.end_date):
+            lines.append("1 DIV")
+            if u.end_date:
+                lines.append(f"2 DATE {_date(u.end_date)}")
+    lines.append("0 TRLR")
+    return "\n".join(lines) + "\n"

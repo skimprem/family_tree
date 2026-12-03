@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Профиль{% endblock %}
+{% block content %}
+<h1>Профиль</h1>
+<div class="grid two">
+  <div class="card">
+    <h2>Данные</h2>
+    <form method="post">{% csrf_token %}{% include "_form.html" with form=form %}
+      <button class="btn primary" name="save_profile">Сохранить</button></form>
+  </div>
+  <div class="card">
+    <h2>Смена пароля</h2>
+    <form method="post">{% csrf_token %}{% include "_form.html" with form=pform %}
+      <button class="btn primary" name="change_password">Изменить пароль</button></form>
+    <p class="muted small">Логин: <b>{{ user.username }}</b>.
+      {% if user.is_superuser %}Вы — администратор сайта.{% endif %}</p>
+    <h3>Мои семьи</h3>
+    <ul>{% for m in user.memberships.all %}<li><a href="{{ m.family.get_absolute_url }}">{{ m.family }}</a> — <span class="muted">{{ m.get_role_display }}</span></li>{% empty %}<li class="muted">пока нет</li>{% endfor %}</ul>
+  </div>
+</div>
+{% endblock %}

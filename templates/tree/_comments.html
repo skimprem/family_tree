@@ -1,0 +1,20 @@
+<div class="card" id="comments">
+  <h2>Комментарии и воспоминания</h2>
+  {% for c in comments %}
+  <div class="comment{% if c.is_note %} note{% if c.resolved %} resolved{% endif %}{% endif %}">
+    <div class="meta"><b>{{ c.author.name|default:"—" }}</b> {{ c.created_at|date:"j E Y, H:i" }}
+      {% if c.is_note %}<span class="pill note">замечание для редакторов</span>{% if c.resolved %}<span class="pill">решено{% if c.resolved_by %}: {{ c.resolved_by.name }}{% endif %}</span>{% endif %}{% endif %}
+      {% if c.is_note and can_edit %}<form class="inline-form" method="post" action="{% url 'tree:comment_action' family.slug c.pk %}">{% csrf_token %}<button name="action" value="{% if c.resolved %}reopen{% else %}resolve{% endif %}">{% if c.resolved %}вернуть в работу{% else %}✓ отметить решённым{% endif %}</button></form>{% endif %}
+      {% if c.author_id == user.pk or can_manage %}<form class="inline-form" method="post" action="{% url 'tree:comment_action' family.slug c.pk %}" data-confirm="Удалить комментарий?">{% csrf_token %}<button name="action" value="delete">удалить</button></form>{% endif %}
+    </div>
+    <div>{{ c.text|linebreaksbr }}</div>
+  </div>
+  {% empty %}<p class="muted">Пока никто не написал. Поделитесь воспоминанием или уточнением.</p>{% endfor %}
+  <form method="post" action="{% url 'tree:comment_add' family.slug %}" style="margin-top:1rem">{% csrf_token %}
+    {% if person %}<input type="hidden" name="person" value="{{ person.pk }}">{% endif %}
+    {% if photo %}<input type="hidden" name="photo" value="{{ photo.pk }}">{% endif %}
+    {{ comment_form.text }}
+    <div class="row" style="margin-top:.5rem"><span class="check">{{ comment_form.is_note }} <label for="{{ comment_form.is_note.id_for_label }}" style="display:inline;font-weight:normal">{{ comment_form.is_note.label }}</label></span>
+      <div class="spacer"></div><button class="btn primary">Отправить</button></div>
+  </form>
+</div>

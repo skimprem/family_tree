@@ -1,0 +1,233 @@
+from datetime import timedelta
+
+from django import forms
+from django.conf import settings
+from django.db.models import Q
+from django.utils import timezone
+
+from .models import ROLE_CHOICES, Comment, Family, Invitation, Membership, Partnership, Person, Photo, make_slug
+
+DATE_HELP = "Например: 1890, 05.1890, 12.05.1890, ок. 1890, до 1917, 1890-1895"
+
+
+class PersonChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, p):
+        return f"{p.full_name}{' (' + p.lifespan + ')' if p.lifespan else ''}"
+
+
+class FamilyForm(forms.ModelForm):
+    class Meta:
+        model = Family
+        fields = ["name", "slug", "description"]
+        widgets = {"description": forms.Textarea(attrs={"rows": 3})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["slug"].required = False
+
+    def clean_slug(self):
+        slug = self.cleaned_data.get("slug") or make_slug(self.cleaned_data.get("name", ""), "family")
+        if Family.objects.filter(slug=slug).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("Такой адрес уже занят")
+        return slug
+
+
+class FamilySettingsForm(FamilyForm):
+    class Meta(FamilyForm.Meta):
+        fields = ["name", "slug", "description", "root_person"]
+        field_classes = {"root_person": PersonChoiceField}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["root_person"].queryset = self.instance.people.all()
+
+
+class PersonForm(forms.ModelForm):
+    class Meta:
+        model = Person
+        fields = ["last_name", "first_name", "middle_name", "maiden_name", "gender",
+                  "birth_date", "birth_place", "is_living", "death_date", "death_place", "burial_place",
+                  "occupation", "father", "mother", "child_order", "bio", "linked_person", "key"]
+        field_classes = {"father": PersonChoiceField, "mother": PersonChoiceField,
+                         "linked_person": PersonChoiceField}
+        widgets = {"bio": forms.Textarea(attrs={"rows": 8}), "gender": forms.RadioSelect}
+
+    def __init__(self, *args, family, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instance.family = family
+        people = family.people.exclude(pk=self.instance.pk) if self.instance.pk else family.people.all()
+        self.fields["father"].queryset = people.exclude(gender="F")
+        self.fields["mother"].queryset = people.exclude(gender="M")
+        self.fields["birth_date"].help_text = self.fields["death_date"].help_text = DATE_HELP
+        self.fields["key"].required = False
+        self.fields["key"].help_text = "Заполняется автоматически; латиница, используется в ссылках и YAML"
+        # «Этот же человек в другой семье» — только из семей, которые пользователь видит
+        visible = Family.objects.all() if user.is_superuser else user.families.all()
+        self.fields["linked_person"].queryset = Person.objects.filter(family__in=visible).exclude(
+            family=family).select_related("family")
+        self.fields["linked_person"].label_from_instance = lambda p: f"{p.family.name}: {p.full_name} {p.lifespan}"
+        if not self.fields["linked_person"].queryset.exists():
+            del self.fields["linked_person"]
+
+    def clean_key(self):
+        key = self.cleaned_data.get("key")
+        if key and Person.objects.filter(family=self.instance.family, key=key).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("Такой ключ уже есть в семье")
+        return key
+
+    def clean(self):
+        data = super().clean()
+        if not any(data.get(f) for f in ("last_name", "first_name", "maiden_name")):
+            raise forms.ValidationError("Укажите хотя бы имя или фамилию")
+        return data
+
+
+class PartnershipForm(forms.ModelForm):
+    class Meta:
+        model = Partnership
+        fields = ["person2", "kind", "start_date", "start_place", "end_date", "divorced", "note", "order"]
+        field_classes = {"person2": PersonChoiceField}
+        labels = {"person2": "Супруг(а) / партнёр"}
+        widgets = {"note": forms.Textarea(attrs={"rows": 2})}
+
+    def __init__(self, *args, person, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.person = person
+        self.fields["person2"].queryset = person.family.people.exclude(pk=person.pk)
+        self.fields["start_date"].help_text = self.fields["end_date"].help_text = DATE_HELP
+        if self.instance.pk:
+            self.initial["person2"] = self.instance.other(person).pk
+
+    def clean_person2(self):
+        other = self.cleaned_data["person2"]
+        dup = Partnership.objects.filter(Q(person1=self.person, person2=other) | Q(person1=other, person2=self.person))
+        if dup.exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("Такой союз уже есть")
+        return other
+
+    def save(self, commit=True):
+        union = super().save(commit=False)
+        other = self.cleaned_data["person2"]
+        if union.pk and union.person2_id == self.person.pk:
+            union.person1 = other
+            union.person2 = self.person
+        else:
+            union.person1, union.person2 = self.person, other
+        union.family = self.person.family
+        if commit:
+            union.save()
+        return union
+
+
+class MultipleFileInput(forms.ClearableFileInput):
+    allow_multiple_selected = True
+
+
+class MultipleFileField(forms.FileField):
+    def clean(self, data, initial=None):
+        single = super().clean
+        if isinstance(data, (list, tuple)):
+            return [single(d, initial) for d in data]
+        return [single(data, initial)] if data else single(data, initial)
+
+
+class PhotoUploadForm(forms.Form):
+    files = MultipleFileField(label="Файлы", widget=MultipleFileInput(attrs={"multiple": True, "accept": "image/*"}))
+    kind = forms.ChoiceField(label="Тип", choices=Photo.KIND_CHOICES, initial="photo")
+    title = forms.CharField(label="Название", max_length=200, required=False,
+                            help_text="Для нескольких файлов — общее, к нему добавится номер")
+    date = forms.CharField(label="Дата", max_length=40, required=False, help_text=DATE_HELP)
+    place = forms.CharField(label="Место", max_length=200, required=False)
+    source = forms.CharField(label="Источник / где хранится оригинал", max_length=300, required=False)
+
+    def clean_date(self):
+        from .models import validate_fuzzy_date
+        value = self.cleaned_data["date"]
+        if value:
+            validate_fuzzy_date(value)
+        return value
+
+    def clean_files(self):
+        files = self.cleaned_data.get("files") or []
+        if not files:
+            raise forms.ValidationError("Выберите файлы")
+        from PIL import Image
+        for f in files:
+            if f.size > settings.MAX_PHOTO_UPLOAD_BYTES:
+                raise forms.ValidationError(
+                    f"{f.name}: больше {settings.MAX_PHOTO_UPLOAD_BYTES // 1024 // 1024} МБ")
+            try:
+                Image.open(f).verify()
+            except Exception:
+                raise forms.ValidationError(f"{f.name}: это не изображение или файл повреждён")
+            f.seek(0)
+        return files
+
+
+class PhotoForm(forms.ModelForm):
+    class Meta:
+        model = Photo
+        fields = ["kind", "title", "date", "place", "source", "description"]
+        widgets = {"description": forms.Textarea(attrs={"rows": 4})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["date"].help_text = DATE_HELP
+
+
+class CommentForm(forms.ModelForm):
+    class Meta:
+        model = Comment
+        fields = ["text", "is_note"]
+        widgets = {"text": forms.Textarea(attrs={"rows": 3, "placeholder": "Воспоминание, уточнение, вопрос…"})}
+        labels = {"text": "", "is_note": "Замечание для редакторов (увидят только они)"}
+
+
+class InvitationForm(forms.ModelForm):
+    days = forms.IntegerField(label="Действует, дней", min_value=1, max_value=90, initial=14)
+
+    class Meta:
+        model = Invitation
+        fields = ["note", "role", "max_uses"]
+
+    def __init__(self, *args, can_grant_owner=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not can_grant_owner:
+            self.fields["role"].choices = [c for c in ROLE_CHOICES if c[0] != "owner"]
+
+    def save(self, commit=True):
+        inv = super().save(commit=False)
+        inv.expires_at = timezone.now() + timedelta(days=self.cleaned_data["days"])
+        if commit:
+            inv.save()
+        return inv
+
+
+class MemberForm(forms.ModelForm):
+    class Meta:
+        model = Membership
+        fields = ["role", "person"]
+        field_classes = {"person": PersonChoiceField}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["person"].queryset = self.instance.family.people.all()
+        self.fields["person"].required = False
+
+
+class AddMemberForm(forms.Form):
+    username = forms.CharField(label="Логин существующего пользователя", max_length=150)
+    role = forms.ChoiceField(label="Роль", choices=ROLE_CHOICES, initial="viewer")
+
+    def clean_username(self):
+        from django.contrib.auth import get_user_model
+        user = get_user_model().objects.filter(username__iexact=self.cleaned_data["username"].strip()).first()
+        if not user:
+            raise forms.ValidationError("Нет такого пользователя — отправьте ему приглашение")
+        return user
+
+
+class YamlForm(forms.Form):
+    text = forms.CharField(label="YAML", required=False, widget=forms.Textarea(attrs={"rows": 30, "spellcheck": "false"}))
+    upload = forms.FileField(label="или файл .yaml / .zip (с фотографиями)", required=False)
+    prune = forms.BooleanField(label="Удалить людей и союзы, которых нет в файле", required=False)

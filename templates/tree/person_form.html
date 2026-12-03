@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card" style="max-width:900px">
+  <h1>{% if person %}{{ person.full_name }}: редактирование{% elif anchor %}Добавить {{ rel_label }} для «{{ anchor.full_name }}»{% else %}Новый человек{% endif %}</h1>
+  <form method="post">{% csrf_token %}
+    {% if form.non_field_errors %}<ul class="errorlist">{% for e in form.non_field_errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+    <fieldset><legend>Имя</legend><div class="form-grid">
+      {% for f in form %}{% if f.name in "last_name first_name middle_name maiden_name" %}<p>{{ f.label_tag }}{{ f }}{% if f.help_text %}<span class="helptext">{{ f.help_text }}</span>{% endif %}{{ f.errors }}</p>{% endif %}{% endfor %}
+      <p class="full">{{ form.gender.label_tag }}{{ form.gender }}{{ form.gender.errors }}</p>
+    </div></fieldset>
+    <fieldset><legend>Жизнь</legend><div class="form-grid">
+      <p>{{ form.birth_date.label_tag }}{{ form.birth_date }}<span class="helptext">{{ form.birth_date.help_text }}</span>{{ form.birth_date.errors }}</p>
+      <p>{{ form.birth_place.label_tag }}{{ form.birth_place }}{{ form.birth_place.errors }}</p>
+      <p class="full check">{{ form.is_living }} <label for="{{ form.is_living.id_for_label }}" style="display:inline">{{ form.is_living.label }}</label>{{ form.is_living.errors }}</p>
+      <p>{{ form.death_date.label_tag }}{{ form.death_date }}{{ form.death_date.errors }}</p>
+      <p>{{ form.death_place.label_tag }}{{ form.death_place }}{{ form.death_place.errors }}</p>
+      <p>{{ form.burial_place.label_tag }}{{ form.burial_place }}{{ form.burial_place.errors }}</p>
+      <p>{{ form.occupation.label_tag }}{{ form.occupation }}{{ form.occupation.errors }}</p>
+    </div></fieldset>
+    <fieldset><legend>Родители</legend><div class="form-grid">
+      <p>{{ form.father.label_tag }}{{ form.father }}{{ form.father.errors }}</p>
+      <p>{{ form.mother.label_tag }}{{ form.mother }}{{ form.mother.errors }}</p>
+      <p>{{ form.child_order.label_tag }}{{ form.child_order }}<span class="helptext">{{ form.child_order.help_text }}</span></p>
+    </div></fieldset>
+    <fieldset><legend>Биография</legend>{{ form.bio }}<span class="helptext">Markdown: **жирный**, *курсив*, списки через «- ».</span>{{ form.bio.errors }}</fieldset>
+    <details{% if form.key.errors or form.linked_person.errors %} open{% endif %}><summary class="muted" style="cursor:pointer;margin-bottom:.6rem">Дополнительно</summary><div class="form-grid">
+      <p>{{ form.key.label_tag }}{{ form.key }}<span class="helptext">{{ form.key.help_text }}</span>{{ form.key.errors }}</p>
+      {% if form.linked_person %}<p>{{ form.linked_person.label_tag }}{{ form.linked_person }}<span class="helptext">Например, жена есть и в древе своей семьи — профили будут ссылаться друг на друга</span>{{ form.linked_person.errors }}</p>{% endif %}
+    </div></details>
+    <div class="row" style="margin-top:1rem">
+      <button class="btn primary">Сохранить</button>
+      {% if not person %}<button class="btn" name="add_another" value="1">Сохранить и добавить ребёнка</button>{% endif %}
+      <a class="btn" href="{% if person %}{{ person.get_absolute_url }}{% elif anchor %}{{ anchor.get_absolute_url }}{% else %}{% url 'tree:people' family.slug %}{% endif %}">Отмена</a>
+      <div class="spacer"></div>
+    </div>
+  </form>
+  {% if person %}<form method="post" action="{% url 'tree:person_delete' family.slug person.key %}" data-confirm="Удалить {{ person.full_name }} из древа? Связи с родственниками будут разорваны." style="margin-top:1rem">{% csrf_token %}<button class="btn danger small">Удалить человека</button></form>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Лента изменений</h1>
+<div class="card"><ul class="activity">{% for a in page %}
+  <li><span class="muted small">{{ a.created_at|date:"j E Y, H:i" }}</span> <b>{{ a.user.name|default:"система" }}</b> {{ a.verb }} {% if a.url %}<a href="{{ a.url }}">{{ a.target }}</a>{% else %}{{ a.target }}{% endif %}</li>
+{% empty %}<li class="muted">Пока ничего</li>{% endfor %}</ul></div>
+{% include "tree/_pagination.html" %}
+{% endblock %}
