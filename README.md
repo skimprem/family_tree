@@ -130,10 +130,49 @@ sudo nginx -t && sudo systemctl reload nginx && sudo certbot --nginx -d family.g
 Если `deploy/server-deploy.sh` изменился, его нужно переустановить командой `sudo install` выше: копия в
 `/usr/local/bin` намеренно не обновляется сама.
 
-Резервная копия: архив каждой семьи из настроек семьи
-(или `docker compose exec web python manage.py export_family <slug> /data/backup.zip --members`)
-плюс `docker compose exec db pg_dump -U family family > family.sql`. Выгрузки содержат личные данные
-родственников — не кладите их в репозиторий (`*.zip`, `*.sql`, `*.ged` в `.gitignore`).
+### Резервные копии
+
+[deploy/backup.sh](deploy/backup.sh) (на сервере — `/usr/local/bin/family-backup`) каждую ночь кладёт в
+`/var/backups/family-tree/` (доступ только root):
+
+| Что | Где | Сколько хранится |
+|---|---|---|
+| база (`pg_dump -Fc`, проверяется после записи) | `db/family-<дата>-daily.dump` | 14 дней; 1-го числа — `monthly`, 12 месяцев |
+| оригиналы фото (снимки через `rsync --link-dest`: неизменённые файлы не занимают места) | `media/<дата>-daily/` | так же |
+| `.env` (только при изменении) | `config/env-<дата>` | 5 последних |
+| база перед каждым деплоем (до миграций) | `db/family-<дата>-pre-deploy.dump` | 10 последних |
+
+Установка (один раз; `server-deploy.sh` тоже переустановить — в нём копия перед деплоем):
+
+```bash
+cd ~/family_tree
+sudo install -o root -g root -m 755 deploy/backup.sh /usr/local/bin/family-backup
+sudo install -o root -g root -m 755 deploy/server-deploy.sh /usr/local/bin/family-deploy
+sudo install -o root -g root -m 644 deploy/systemd/family-backup.service deploy/systemd/family-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now family-backup.timer
+sudo family-backup                                   # первая копия сразу
+systemctl list-timers family-backup.timer            # когда следующая
+journalctl -u family-backup -n 20                    # отчёт последней
+```
+
+Восстановление:
+
+```bash
+cd ~/family_tree
+sudo ls /var/backups/family-tree/db/                 # выбрать копию
+# база целиком (сайт на минуту останавливается)
+sudo docker compose stop web
+sudo sh -c 'docker exec -i $(docker compose ps -q db) pg_restore -U family -d family --clean --if-exists \
+  < /var/backups/family-tree/db/family-2026-12-03_0330-daily.dump'
+sudo docker compose start web
+# фото: вернуть удалённые файлы из снимка (существующие не трогаются)
+VOL=$(sudo docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' $(sudo docker compose ps -q web))
+sudo rsync -a --ignore-existing /var/backups/family-tree/media/2026-12-03_0330-daily/ "$VOL/media/"
+```
+
+Копии лежат на том же диске, что и сайт, — от поломки диска или сервера они не спасут. Время от времени
+скачивайте архив семьи («Настройки семьи» → zip: YAML + оригиналы фото) к себе. Выгрузки содержат личные
+данные родственников — не кладите их в репозиторий (`*.zip`, `*.sql`, `*.ged`, `*.dump` в `.gitignore`).
 
 ## Устройство
 

@@ -14,6 +14,14 @@ sudo -u "$APP_USER" git fetch --quiet origin main
 sudo -u "$APP_USER" git reset --hard --quiet origin/main
 echo "Версия: $(sudo -u "$APP_USER" git log -1 --format='%h %s')"
 
+# Копия базы перед обновлением: миграции меняют таблицы, откатиться можно будет из неё
+if [ -x /usr/local/bin/family-backup ]; then
+  /usr/local/bin/family-backup --db-only --tag pre-deploy || {
+    echo "Резервная копия не удалась — деплой остановлен, сайт работает на прежней версии" >&2
+    exit 1
+  }
+fi
+
 docker compose up -d --build --remove-orphans
 docker image prune -f >/dev/null
 

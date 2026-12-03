@@ -1,0 +1,12 @@
+# Резервная копия Family Tree (база, фото, .env). Устанавливается в /etc/systemd/system/, см. README.
+[Unit]
+Description=Family Tree: резервная копия
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/family-backup
+# не мешать сайту: низкий приоритет процессора и диска
+Nice=10
+IOSchedulingClass=idle
