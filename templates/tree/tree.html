@@ -14,6 +14,21 @@
   <div class="seg"><button id="orig-toggle" type="button" hidden title="Показывать имена так, как они написаны в документах (где заданы)">Аа в оригинале</button></div>
   <div class="search-box"><input type="search" id="tree-search" placeholder="Найти человека…" autocomplete="off"><div class="search-results" hidden></div></div>
   <div class="spacer"></div>
+  <details class="pdf-menu" id="pdf-export" data-family="{{ family.name }}" data-slug="{{ family.slug }}"
+    data-jspdf="{% static 'vendor/jspdf/jspdf.umd.min.js' %}" data-svg2pdf="{% static 'vendor/svg2pdf/svg2pdf.umd.min.js' %}"
+    data-serif-regular="{% static 'vendor/fonts/PTSerif-Regular.ttf' %}" data-serif-bold="{% static 'vendor/fonts/PTSerif-Bold.ttf' %}"
+    data-sans-regular="{% static 'vendor/fonts/PTSans-Regular.ttf' %}" data-sans-bold="{% static 'vendor/fonts/PTSans-Bold.ttf' %}">
+    <summary class="btn small" title="Скачать открытое древо в PDF">⤓ PDF</summary>
+    <div class="pdf-pop card">
+      <div class="small muted">В PDF попадёт открытое древо целиком: этот вид, число поколений, написание имён.</div>
+      <label><input type="radio" name="pdf-format" value="fit" checked> Одна страница по размеру древа — для экрана и пересылки</label>
+      <label><input type="radio" name="pdf-format" value="a4"> A4 — для печати</label>
+      <label><input type="radio" name="pdf-format" value="a3"> A3 — для печати</label>
+      <label><input type="checkbox" name="pdf-photos" checked> С фотографиями</label>
+      <button type="button" class="btn primary" data-pdf-go>Скачать PDF</button>
+      <div class="pdf-status small muted" aria-live="polite"></div>
+    </div>
+  </details>
   {% if can_edit %}<a class="btn small" href="{% url 'tree:person_new' family.slug %}">＋ Человек</a>{% endif %}
 </div>
 <div class="tree-wrap" id="tree"
@@ -33,4 +48,4 @@
   <div class="tree-panel" hidden></div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/tree.js' %}"></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/tree.js' %}"></script><script src="{% static 'js/treepdf.js' %}"></script>{% endblock %}

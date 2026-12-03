@@ -383,3 +383,13 @@ html .family-map.leaflet-container { font-size: .85rem; }
 .route-list li { margin: .1rem 0; }
 .pill.me-pill { font-size: .85rem; padding: .2rem .7rem; background: var(--ok); color: #fff; border-color: var(--ok); }
 .my-families li { margin-bottom: .5rem; }
+
+/* ---------------------------------------------------------------- выгрузка древа в PDF */
+.pdf-menu { position: relative; }
+.pdf-menu > summary { list-style: none; cursor: pointer; }
+.pdf-menu > summary::-webkit-details-marker { display: none; }
+.pdf-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 320px; padding: .9rem;
+  display: flex; flex-direction: column; gap: .45rem; box-shadow: var(--shadow); }
+.pdf-pop label { display: flex; gap: .45rem; align-items: flex-start; font-weight: normal; margin: 0; font-size: .9rem; }
+.pdf-pop label input { width: auto; margin-top: .2rem; }
+@media (max-width: 720px) { .pdf-pop { position: fixed; left: .6rem; right: .6rem; top: auto; bottom: .6rem; width: auto; } }

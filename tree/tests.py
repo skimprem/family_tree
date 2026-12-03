@@ -769,3 +769,16 @@ class ThisIsMeTests(Base):
         self.assertContains(r, "Уже связан(а) с учётной записью «viewer»")
         m.refresh_from_db()
         self.assertIsNone(m.person)
+
+
+class TreePdfTests(Base):
+    def test_tree_page_has_pdf_export(self):
+        from django.contrib.staticfiles import finders
+        self.login(self.viewer)
+        r = self.client.get(reverse("tree:tree", args=["demo"]))
+        self.assertContains(r, 'id="pdf-export"')
+        self.assertContains(r, "js/treepdf.js")
+        for path in ("vendor/jspdf/jspdf.umd.min.js", "vendor/svg2pdf/svg2pdf.umd.min.js",
+                     "vendor/fonts/PTSerif-Regular.ttf", "vendor/fonts/PTSans-Bold.ttf"):
+            self.assertContains(r, path)
+            self.assertIsNotNone(finders.find(path), path)

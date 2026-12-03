@@ -31,6 +31,11 @@
   svg.append(viewport);
   wrap.prepend(svg);
   const panel = wrap.querySelector(".tree-panel");
+  // для выгрузки в PDF (static/js/treepdf.js): то, что сейчас нарисовано, и о ком древо
+  window.FamilyTree = {
+    svg, viewport, cardWidth: W,
+    current: () => ({ view: state.view, person: state.people.get(state.focus), orig: state.orig }),
+  };
 
   function el(tag, attrs = {}, text) {
     const n = document.createElementNS(NS, tag);
@@ -216,8 +221,9 @@
       g.append(el("circle", { class: `ph-bg ${cls}`, cx: 37, cy: H / 2, r: 24 }));
       g.append(el("text", { class: "initial", x: 37, y: H / 2 + 7, "text-anchor": "middle" }, (nm(p) || sn(p) || "?").charAt(0).toUpperCase()));
     }
-    g.append(el("text", { class: "name fit", x: 70, y: 22 }, nm(p) || ""));
-    g.append(el("text", { class: "surname fit", x: 70, y: 39 }, sn(p) || ""));
+    // data-text — полная подпись: при выгрузке в PDF её заново подгоняют под шрифт PDF
+    g.append(el("text", { class: "name fit", x: 70, y: 22, "data-text": nm(p) || "" }, nm(p) || ""));
+    g.append(el("text", { class: "surname fit", x: 70, y: 39, "data-text": sn(p) || "" }, sn(p) || ""));
     g.append(el("text", { class: "years", x: 70, y: 56 }, p.years || ""));
     if (c.hiddenUp) marker(g, W / 2, -1, "▲", "Показать предков", p.f || p.m);
     if (c.hiddenDown) marker(g, W / 2, H + 1, `▼ ${c.hiddenDown}`, "Показать потомков", c.id);
