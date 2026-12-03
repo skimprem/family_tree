@@ -1,20 +1,11 @@
-"""Справочник мест и написание имён в оригинале.
+"""Справочник мест и написание имён в оригинале (шаг 1 из 3: новые таблицы и поля).
 
-Текстовые места у людей, союзов и фото переносятся в справочник Place
-(одно место на каждое уникальное название в семье), затем поля становятся ссылками.
+Шаг 2 (0003) переносит текстовые места в справочник, шаг 3 (0004) убирает текстовые поля.
+Шаги разделены: PostgreSQL не позволяет менять таблицу в той же транзакции, где менялись её данные.
 """
-import re
-
 import django.db.models.deletion
 from django.db import migrations, models
-from django.utils.text import slugify
 
-TRANSLIT = str.maketrans({
-    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "zh", "з": "z",
-    "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
-    "с": "s", "т": "t", "у": "u", "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh",
-    "щ": "shch", "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
-})
 LANGS = [
     ("uk", "украинский"), ("be", "белорусский"), ("pl", "польский"), ("yi", "идиш"), ("he", "иврит"),
     ("de", "немецкий"), ("lt", "литовский"), ("lv", "латышский"), ("et", "эстонский"), ("ro", "румынский"),
@@ -22,46 +13,6 @@ LANGS = [
     ("hy", "армянский"), ("tt", "татарский"), ("kk", "казахский"), ("en", "английский"), ("fr", "французский"),
     ("la", "латынь"), ("cu", "церковнославянский"),
 ]
-# (модель, старое текстовое поле, временное поле-ссылка)
-MOVES = [("person", "birth_place"), ("person", "death_place"), ("person", "burial_place"),
-         ("partnership", "start_place"), ("photo", "place")]
-
-
-def to_places(apps, schema_editor):
-    Place = apps.get_model("tree", "Place")
-    cache = {}
-
-    def place_for(family_id, text):
-        text = re.sub(r"\s+", " ", text or "").strip()
-        if not text:
-            return None
-        k = (family_id, text.lower())
-        if k not in cache:
-            base = slugify(text.lower().translate(TRANSLIT))[:50].strip("-") or "place"
-            key, n = base, 2
-            while Place.objects.filter(family_id=family_id, key=key).exists():
-                key, n = f"{base}-{n}", n + 1
-            name, _, region = text.partition(", ")
-            cache[k] = Place.objects.create(family_id=family_id, key=key, name=name.strip(), region=region.strip(),
-                                            search_text=text.lower().replace("ё", "е"))
-        return cache[k]
-
-    for model_name, field in MOVES:
-        Model = apps.get_model("tree", model_name)
-        for obj in Model.objects.exclude(**{field: ""}):
-            setattr(obj, f"{field}_ref", place_for(obj.family_id, getattr(obj, field)))
-            obj.save(update_fields=[f"{field}_ref"])
-
-
-def to_text(apps, schema_editor):
-    for model_name, field in MOVES:
-        Model = apps.get_model("tree", model_name)
-        for obj in Model.objects.exclude(**{f"{field}_ref": None}).select_related(f"{field}_ref"):
-            p = getattr(obj, f"{field}_ref")
-            setattr(obj, field, f"{p.name}, {p.region}" if p.region else p.name)
-            obj.save(update_fields=[field])
-
-
 def fk(label, related):
     return models.ForeignKey(null=True, blank=True, on_delete=django.db.models.deletion.SET_NULL,
                              related_name=related, to="tree.place", verbose_name=label)
@@ -110,20 +61,4 @@ class Migration(migrations.Migration):
         migrations.AddField("person", "burial_place_ref", fk("Место захоронения", "+")),
         migrations.AddField("partnership", "start_place_ref", fk("Место", "+")),
         migrations.AddField("photo", "place_ref", fk("Место", "+")),
-        migrations.RunPython(to_places, to_text),
-        migrations.RemoveField("person", "birth_place"),
-        migrations.RemoveField("person", "death_place"),
-        migrations.RemoveField("person", "burial_place"),
-        migrations.RemoveField("partnership", "start_place"),
-        migrations.RemoveField("photo", "place"),
-        migrations.RenameField("person", "birth_place_ref", "birth_place"),
-        migrations.RenameField("person", "death_place_ref", "death_place"),
-        migrations.RenameField("person", "burial_place_ref", "burial_place"),
-        migrations.RenameField("partnership", "start_place_ref", "start_place"),
-        migrations.RenameField("photo", "place_ref", "place"),
-        migrations.AlterField("person", "birth_place", fk("Место рождения", "born")),
-        migrations.AlterField("person", "death_place", fk("Место смерти", "died")),
-        migrations.AlterField("person", "burial_place", fk("Место захоронения", "buried")),
-        migrations.AlterField("partnership", "start_place", fk("Место", "unions")),
-        migrations.AlterField("photo", "place", fk("Место", "photos")),
     ]
