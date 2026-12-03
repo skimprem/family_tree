@@ -715,3 +715,57 @@ class LifeEventTests(Base):
         a.merge_into(Place.objects.get(family=self.family, key="leningrad"))
         e.refresh_from_db()
         self.assertEqual(e.place.key, "leningrad")
+
+
+class ThisIsMeTests(Base):
+    def press(self, person, **extra):
+        return self.client.post(reverse("tree:set_me", args=["demo"]), {"person": person.pk, **extra}, follow=True)
+
+    def test_link_unlink_and_feedback(self):
+        nik = Person.objects.get(family=self.family, key="nikolay-1925")
+        self.login(self.viewer)
+        r = self.press(nik)
+        self.assertContains(r, "вы — Воронцов Николай Фёдорович")          # сообщение
+        self.assertContains(r, "✓ Это вы")                                   # отметка на карточке
+        self.assertContains(r, "Моя карточка: ")                             # пункт меню
+        self.assertEqual(Membership.objects.get(user=self.viewer, family=self.family).person, nik)
+        profile = self.client.get(reverse("profile"))
+        self.assertContains(profile, "Это вы: <a href=\"%s\">" % nik.get_absolute_url())
+        r = self.press(nik, action="unset")
+        self.assertContains(r, "Связь снята")
+        self.assertIsNone(Membership.objects.get(user=self.viewer, family=self.family).person)
+        self.assertContains(self.client.get(reverse("profile")), "Не отмечено, кто вы в древе")
+
+    def test_person_taken_by_other_account(self):
+        nik = Person.objects.get(family=self.family, key="nikolay-1925")
+        self.login(self.viewer)
+        self.press(nik)
+        self.login(self.editor)
+        r = self.press(nik)
+        self.assertContains(r, "уже связан(а) с учётной записью «viewer»")
+        self.assertIsNone(Membership.objects.get(user=self.editor, family=self.family).person)
+        self.assertNotContains(r, ">Это я</button>")
+        self.assertContains(r, "👤 viewer")
+        self.press(nik, action="unset")                                        # чужую связь не снять
+        self.assertEqual(Membership.objects.get(user=self.viewer, family=self.family).person, nik)
+
+    def test_admin_without_membership(self):
+        """Семья загружена администратором из YAML — членства нет, но «Это я» работает."""
+        self.assertFalse(Membership.objects.filter(user=self.admin, family=self.family).exists())
+        self.login(self.admin)
+        r = self.press(self.person)
+        self.assertContains(r, "✓ Это вы")
+        m = Membership.objects.get(user=self.admin, family=self.family)
+        self.assertEqual((m.person, m.role), (self.person, "viewer"))
+        self.assertEqual(self.family.role_of(self.admin), "owner")             # права админа не уменьшились
+
+    def test_members_page_rejects_duplicate(self):
+        nik = Person.objects.get(family=self.family, key="nikolay-1925")
+        Membership.objects.filter(user=self.viewer, family=self.family).update(person=nik)
+        m = Membership.objects.get(user=self.editor, family=self.family)
+        self.login(self.owner)
+        r = self.client.post(reverse("tree:members", args=["demo"]),
+                             {"member": m.pk, f"m{m.pk}-role": "operator", f"m{m.pk}-person": nik.pk}, follow=True)
+        self.assertContains(r, "Уже связан(а) с учётной записью «viewer»")
+        m.refresh_from_db()
+        self.assertIsNone(m.person)

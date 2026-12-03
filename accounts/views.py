@@ -92,7 +92,8 @@ def profile(request):
             update_session_auth_hash(request, pform.user)
             messages.success(request, "Пароль изменён")
             return redirect("profile")
-    return render(request, "accounts/profile.html", {"form": form, "pform": pform})
+    memberships = request.user.memberships.select_related("family", "person__family").order_by("family__name")
+    return render(request, "accounts/profile.html", {"form": form, "pform": pform, "memberships": memberships})
 
 
 @require_POST

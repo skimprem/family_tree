@@ -200,12 +200,13 @@ def person_detail(request, slug, key):
     backlinks = [p for p in Person.objects.filter(linked_person=person).select_related("family")
                  if p.family.can_view(request.user)]
     comments = [c for c in person.comments.select_related("author") if c.visible_to(request.user, family)]
+    claimed_by = Membership.objects.filter(family=family, person=person).select_related("user").first()
     timeline = life_timeline(person, partnerships)
     route = [{"lat": t["place"].lat, "lon": t["place"].lon, "name": t["place"].display, "label": t["label"],
               "when": t["when"], "url": t["place"].get_absolute_url()}
              for t in timeline if t["place"] and t["place"].has_coords]
     return render(request, "tree/person.html", {
-        "timeline": timeline, "route": route, "event_kinds": LifeEvent.KINDS[:7],
+        "timeline": timeline, "route": route, "claimed_by": claimed_by, "event_kinds": LifeEvent.KINDS[:7],
         "person": person, "partnerships": partnerships, "other_children": other_children,
         "siblings": person.siblings(), "photos": person.photos.all()[:24],
         "linked": linked, "backlinks": backlinks, "comments": comments, "comment_form": CommentForm(),

@@ -2,6 +2,12 @@
 {% block title %}Профиль{% endblock %}
 {% block content %}
 <h1>Профиль</h1>
+<div class="card" style="margin-bottom:1rem">
+    <h2>Мои семьи</h2>
+    <ul class="my-families">{% for m in memberships %}<li><a href="{{ m.family.get_absolute_url }}">{{ m.family }}</a> — <span class="muted">{% if user.is_superuser %}администратор: все права{% else %}{{ m.get_role_display }}{% endif %}</span>
+      <div class="small">{% if m.person %}Это вы: <a href="{{ m.person.get_absolute_url }}">{{ m.person.full_name }}</a>{% else %}<span class="muted">Не отмечено, кто вы в древе — найдите себя и нажмите «Это я»</span>{% endif %}</div></li>
+      {% empty %}<li class="muted">пока нет</li>{% endfor %}</ul>
+</div>
 <div class="grid two">
   <div class="card">
     <h2>Данные</h2>
@@ -14,8 +20,6 @@
       <button class="btn primary" name="change_password">Изменить пароль</button></form>
     <p class="muted small">Логин: <b>{{ user.username }}</b>.
       {% if user.is_superuser %}Вы — администратор сайта.{% endif %}</p>
-    <h3>Мои семьи</h3>
-    <ul>{% for m in user.memberships.all %}<li><a href="{{ m.family.get_absolute_url }}">{{ m.family }}</a> — <span class="muted">{{ m.get_role_display }}</span></li>{% empty %}<li class="muted">пока нет</li>{% endfor %}</ul>
   </div>
 </div>
 {% endblock %}

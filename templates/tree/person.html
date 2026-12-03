@@ -21,7 +21,15 @@
         <a class="btn" href="{% url 'tree:map' family.slug %}?line=anc&amp;person={{ person.key }}&amp;paths=1" title="Где жили предки">Предки на карте</a>
         {% if can_edit %}<a class="btn" href="{% url 'tree:person_edit' family.slug person.key %}">Редактировать</a>
         <a class="btn" href="{% url 'tree:photo_upload' family.slug %}?person={{ person.key }}">＋ Фото</a>{% endif %}
-        <form method="post" action="{% url 'tree:set_me' family.slug %}" class="inline-form">{% csrf_token %}<button class="btn small" name="person" value="{{ person.pk }}" style="font-size:.85rem;color:var(--text)">Это я</button></form>
+        {% if my_person == person %}
+          <span class="pill me-pill" title="Эта карточка связана с вашей учётной записью">✓ Это вы</span>
+          <form method="post" action="{% url 'tree:set_me' family.slug %}" class="inline-form">{% csrf_token %}<input type="hidden" name="action" value="unset"><button class="btn small" name="person" value="{{ person.pk }}" data-confirm="Снять отметку, что это вы?">Это не я</button></form>
+        {% elif claimed_by %}
+          <span class="small muted" title="Карточка связана с учётной записью участника семьи">👤 {{ claimed_by.user }}</span>
+        {% else %}
+          <form method="post" action="{% url 'tree:set_me' family.slug %}" class="inline-form">{% csrf_token %}<button class="btn small" name="person" value="{{ person.pk }}"
+            data-confirm="{% if my_person %}Сейчас вы отмечены как {{ my_person.full_name }}. Отметить вместо этого, что вы — {{ person.full_name }}?{% else %}Отметить, что {{ person.full_name }} — это вы? Карточка будет связана с вашей учётной записью.{% endif %}">Это я</button></form>
+        {% endif %}
       </div>
       {% if linked %}<p class="small">Этот человек есть и в древе <a href="{{ linked.get_absolute_url }}">«{{ linked.family.name }}»</a>.</p>{% endif %}
       {% for b in backlinks %}<p class="small">Также в древе <a href="{{ b.get_absolute_url }}">«{{ b.family.name }}»</a>.</p>{% endfor %}

@@ -410,6 +410,15 @@ class MemberForm(forms.ModelForm):
         self.fields["person"].queryset = self.instance.family.people.all()
         self.fields["person"].required = False
 
+    def clean_person(self):
+        person = self.cleaned_data.get("person")
+        if person:
+            other = Membership.objects.filter(family=self.instance.family, person=person).exclude(
+                pk=self.instance.pk).select_related("user").first()
+            if other:
+                raise forms.ValidationError(f"Уже связан(а) с учётной записью «{other.user}»")
+        return person
+
 
 class AddMemberForm(forms.Form):
     username = forms.CharField(label="Логин существующего пользователя", max_length=150)

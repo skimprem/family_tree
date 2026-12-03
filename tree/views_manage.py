@@ -14,7 +14,7 @@ from accounts.forms import SignupForm
 from . import gedcom, yamlio
 from .access import get_family, require_superuser
 from .forms import AddMemberForm, FamilySettingsForm, InvitationForm, MemberForm, YamlForm
-from .models import ROLE_LEVEL, Invitation, Membership, log
+from .models import ROLE_LEVEL, Invitation, Membership, Person, log
 
 
 def family_settings(request, slug):
@@ -73,6 +73,10 @@ def members(request, slug):
                         messages.error(request, "В семье должен остаться хотя бы один владелец")
                     else:
                         form.save()
+                else:
+                    for errors in form.errors.values():
+                        for e in errors:
+                            messages.error(request, f"{m.user}: {e}")
             return redirect("tree:members", slug)
     rows = [(m, MemberForm(instance=m, prefix=f"m{m.pk}"))
             for m in family.memberships.select_related("user", "person").order_by("-role", "user__username")]
@@ -171,11 +175,28 @@ def yaml_editor(request, slug=None):
 
 @require_POST
 def set_me(request, slug):
-    """«Это я» — привязать свою учётную запись к человеку в древе."""
+    """«Это я» — связать свою учётную запись с человеком в древе (action=unset — снять связь)."""
     family = get_family(request, slug)
+    person = get_object_or_404(Person, family=family, pk=request.POST.get("person"))
     m = Membership.objects.filter(family=family, user=request.user).first()
-    person = family.people.filter(pk=request.POST.get("person")).first()
-    if m:
-        m.person = person if m.person_id != getattr(person, "pk", None) else None
-        m.save(update_fields=["person"])
-    return redirect(person or family)
+    if request.POST.get("action") == "unset":
+        if m and m.person_id == person.pk:
+            m.person = None
+            m.save(update_fields=["person"])
+            messages.info(request, f"Связь снята: {person.full_name} больше не отмечен(а) как вы")
+        return redirect(person)
+    other = (Membership.objects.filter(family=family, person=person).exclude(user=request.user)
+             .select_related("user").first())
+    if other:
+        messages.error(request, f"{person.full_name} уже связан(а) с учётной записью «{other.user}». "
+                                "Если это ошибка — напишите владельцу семьи.")
+        return redirect(person)
+    if m is None:
+        # администратор видит все семьи без членства (например, семья загружена из YAML) — заводим его
+        m = Membership.objects.create(family=family, user=request.user, role="viewer")
+    m.person = person
+    m.save(update_fields=["person"])
+    log(family, request.user, "отметил(а), что это он(а):", person)
+    messages.success(request, f"Готово: в древе «{family.name}» вы — {person.full_name}. "
+                              "Ссылка на карточку теперь в меню пользователя и в профиле.")
+    return redirect(person)

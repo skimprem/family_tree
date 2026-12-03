@@ -50,6 +50,7 @@
           {% for f in my_families %}<a href="{{ f.get_absolute_url }}">{{ f.name }}</a>{% endfor %}<hr>{% endif %}
         {% if user.can_create_families or user.is_superuser %}<a href="{% url 'tree:family_new' %}">＋ Новая семья</a>{% endif %}
         {% if family %}
+          {% if my_person %}<a href="{{ my_person.get_absolute_url }}">👤 Моя карточка: {{ my_person.short_name }}</a>{% endif %}
           {% if can_manage %}<a href="{% url 'tree:members' family.slug %}">Участники и приглашения</a>
           <a href="{% url 'tree:settings' family.slug %}">Настройки семьи</a>{% endif %}
           <a href="{% url 'tree:activity' family.slug %}">Лента изменений</a>
