@@ -328,6 +328,7 @@ html .family-map.leaflet-container { font-size: .85rem; }
 .fm-pin.fm-death, .fm-pin.fm-burial { --pin: #6d6a66; }
 .fm-pin.fm-union { --pin: var(--focus); }
 .fm-pin.fm-photo { --pin: var(--male); }
+.fm-pin.fm-life { --pin: #7b5ea7; }
 .leaflet-container path.fm-path { stroke: var(--accent); stroke-opacity: .7; stroke-dasharray: 6 5; fill: none; }
 .leaflet-container path.fm-path-M { stroke: var(--male); } .leaflet-container path.fm-path-F { stroke: var(--female); }
 .leaflet-container path.fm-path-end { stroke: none; fill: var(--accent); fill-opacity: .9; }
@@ -352,3 +353,31 @@ html .family-map.leaflet-container { font-size: .85rem; }
   .map-timeline { bottom: 1.6rem; }
   .map-unmapped { bottom: auto; top: .6rem; left: auto; right: .6rem; }
 }
+
+/* ---------------------------------------------------------------- жизненный путь */
+.life-layout { display: grid; grid-template-columns: 1fr; gap: 1.2rem; margin-top: .8rem; }
+.life-layout.with-map { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.life-map { height: 360px; margin-top: 0; }
+@media (max-width: 900px) { .life-layout.with-map { grid-template-columns: 1fr; } }
+.timeline { list-style: none; margin: 0; padding: 0; position: relative; }
+.timeline::before { content: ""; position: absolute; left: 15px; top: 8px; bottom: 8px; width: 2px; background: var(--border); }
+.timeline li { display: flex; gap: .8rem; padding: .35rem 0; position: relative; scroll-margin-top: 70px; }
+.timeline li:target .tl-body { background: var(--surface-2); border-radius: 6px; }
+.tl-icon { flex: 0 0 32px; height: 32px; border-radius: 50%; background: var(--surface); border: 2px solid var(--border);
+  display: flex; align-items: center; justify-content: center; font-size: .95rem; z-index: 1; }
+.tl-birth .tl-icon { border-color: var(--ok); color: var(--ok); }
+.tl-death .tl-icon, .tl-burial .tl-icon { border-color: var(--muted); color: var(--muted); }
+.tl-union .tl-icon { border-color: var(--focus); color: var(--focus); }
+.tl-event .tl-icon { border-color: var(--accent); }
+.tl-body { flex: 1; min-width: 0; padding: .1rem .4rem; }
+.tl-when { font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tl-what { font-weight: 600; }
+.tl-edit { font-weight: normal; margin-left: .4rem; }
+.tl-desc { font-size: .92rem; margin-top: .2rem; }
+.tl-desc p { margin: .2rem 0; }
+.leaflet-container path.route-line { stroke: var(--accent); stroke-opacity: .75; stroke-dasharray: 7 6; fill: none; }
+.route-pin span { display: block; box-sizing: border-box; white-space: nowrap; width: 100%; height: 24px;
+  padding: 0 4px; border-radius: 12px; background: var(--accent); color: var(--accent-text); font: 700 .75rem/24px system-ui, sans-serif;
+  text-align: center; border: 2px solid var(--surface); box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.route-list { list-style: none; margin: .3rem 0 0; padding: 0; }
+.route-list li { margin: .1rem 0; }

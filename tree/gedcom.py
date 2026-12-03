@@ -3,11 +3,43 @@
 from django.utils import timezone
 
 from . import dates, geo
+from .models import LifeEvent
 
 
 def _date(text):
     d = dates.safe_parse(text)
     return d.gedcom() if d else (text or "")
+
+
+def _period(start, end):
+    """Период событий: FROM … TO … (без ABT/BEF внутри — так требует GEDCOM 5.5.1)."""
+    a, b = dates.safe_parse(start), dates.safe_parse(end)
+    core = lambda d: d.gedcom().split(" ", 1)[1] if d.qualifier in ("about", "before", "after") else d.gedcom()
+    if a and b and "range" not in (a.qualifier, b.qualifier):
+        return f"FROM {core(a)} TO {core(b)}"
+    if a:
+        return a.gedcom()
+    if b:
+        return f"TO {core(b)}" if b.qualifier != "range" else b.gedcom()
+    return start or end
+
+
+def _event(e):
+    """Событие жизни: стандартный тег (RESI, EDUC, OCCU, EMIG, BAPM) или EVEN с TYPE."""
+    tag = LifeEvent.GEDCOM_TAGS.get(e.kind)
+    if tag:
+        lines = [f"1 {tag} {e.title}".rstrip() if tag in ("EDUC", "OCCU") else f"1 {tag}"]
+        if tag not in ("EDUC", "OCCU") and e.title:
+            lines.append(f"2 TYPE {e.title}")
+    else:
+        lines = ["1 EVEN", f"2 TYPE {e.get_kind_display()}" + (f": {e.title}" if e.title else "")]
+    if e.date or e.end_date:
+        lines.append(f"2 DATE {_period(e.date, e.end_date)}")
+    if e.place:
+        lines += _plac(e.place)
+    for i, chunk in enumerate(e.description.splitlines()):
+        lines.append(f"{'2 NOTE' if i == 0 else '3 CONT'} {chunk}".rstrip())
+    return lines
 
 
 def _plac(place):
@@ -24,6 +56,9 @@ def export(family) -> str:
     lines = ["0 HEAD", "1 SOUR FAMILY_TREE", "2 NAME Family Tree", "1 GEDC", "2 VERS 5.5.1",
              "2 FORM LINEAGE-LINKED", "1 CHAR UTF-8", f"1 DATE {timezone.localdate():%d %b %Y}".upper()]
     people = list(family.people.select_related("birth_place", "death_place", "burial_place"))
+    events = {}
+    for e in family.life_events.select_related("place"):
+        events.setdefault(e.person_id, []).append(e)
     ids = {p.pk: f"@I{p.pk}@" for p in people}
     # Семьи GEDCOM (FAM) = союзы + пары родителей детей, у которых союз не записан
     fams = {}
@@ -73,6 +108,8 @@ def export(family) -> str:
             lines += ["1 BURI", *_plac(p.burial_place)]
         if p.occupation:
             lines.append(f"1 OCCU {p.occupation}")
+        for e in events.get(p.pk, []):
+            lines += _event(e)
         if p.bio:
             for i, chunk in enumerate(p.bio.splitlines() or [""]):
                 lines.append(f"{'1 NOTE' if i == 0 else '2 CONT'} {chunk}".rstrip())

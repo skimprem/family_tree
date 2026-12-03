@@ -1,4 +1,6 @@
 {% extends "base.html" %}{% load family_tags %}
+{% block head %}{% if route %}{% include "tree/_map_head.html" %}{% endif %}{% endblock %}
+{% block scripts %}{% if route %}{% include "tree/_map_scripts.html" %}{% endif %}{% endblock %}
 {% block title %}{{ person.full_name }} · {{ family.name }}{% endblock %}
 {% block content %}
 <div class="card">
@@ -59,6 +61,31 @@
     {% if person.bio %}<div class="bio">{{ person.bio|markdown }}</div>{% else %}<p class="muted">Пока не написана.{% if can_edit %} <a href="{% url 'tree:person_edit' family.slug person.key %}">Добавить</a>{% else %} Можно оставить воспоминание в комментариях ниже.{% endif %}</p>{% endif %}
   </div>
 </div>
+
+<div class="card life" id="life" style="margin-top:1rem">
+  <div class="row"><h2 style="margin:0">Жизненный путь</h2><div class="spacer"></div>
+    {% if can_edit %}<a class="btn small" href="{% url 'tree:event_new' family.slug person.key %}">＋ событие</a>{% endif %}</div>
+  <div class="life-layout{% if route %} with-map{% endif %}">
+    <ol class="timeline">
+      {% for t in timeline %}
+      <li class="tl-{{ t.kind }}"{% if t.event %} id="event-{{ t.event.pk }}"{% endif %}>
+        <span class="tl-icon" aria-hidden="true">{{ t.icon }}</span>
+        <div class="tl-body">
+          <div class="tl-when">{{ t.when|default:"дата неизвестна" }}</div>
+          <div class="tl-what">{{ t.label }}{% if t.place %} · {{ t.place|place_link }}{% endif %}
+            {% if t.event and can_edit %}<a class="tl-edit small" href="{% url 'tree:event_edit' family.slug person.key t.event.pk %}">изменить</a>{% endif %}</div>
+          {% if t.description %}<div class="tl-desc bio">{{ t.description|markdown }}</div>{% endif %}
+        </div>
+      </li>
+      {% empty %}<li class="muted">Пока ничего не известно.</li>{% endfor %}
+    </ol>
+    {% if route %}<div><div class="map life-map" data-route-map="life-route"></div>
+      <p class="small muted">Места жизни по порядку. <a href="{% url 'tree:map' family.slug %}?line=self&amp;person={{ person.key }}&amp;paths=1">На карте семьи →</a></p></div>{% endif %}
+  </div>
+  {% if can_edit and timeline|length < 3 %}<p class="small muted">Добавьте учёбу, службу, работу, переезды —
+    {% for code, label in event_kinds %}<a href="{% url 'tree:event_new' family.slug person.key %}?kind={{ code }}">{{ label|lower }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+</div>
+{% if route %}{{ route|json_script:"life-route" }}{% endif %}
 
 <div class="card" style="margin-top:1rem">
   <div class="row"><h2 style="margin:0">Фото и документы</h2><div class="spacer"></div>

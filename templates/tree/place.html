@@ -28,6 +28,7 @@
     <div class="relgroup"><h3>Родились здесь</h3>{% for p in born %}{% person_chip p %}{% empty %}<span class="muted">—</span>{% endfor %}</div>
     <div class="relgroup"><h3>Умерли здесь</h3>{% for p in died %}{% person_chip p %}{% empty %}<span class="muted">—</span>{% endfor %}</div>
     <div class="relgroup"><h3>Похоронены здесь</h3>{% for p in buried %}{% person_chip p %}{% empty %}<span class="muted">—</span>{% endfor %}</div>
+    {% if events %}<div class="relgroup"><h3>События жизни</h3>{% for e in events %}<div class="small">{{ e.icon }} <a href="{{ e.get_absolute_url }}">{{ e.person.full_name }}</a>: {{ e.label }}{% if e.when %}, {{ e.when }}{% endif %}</div>{% endfor %}</div>{% endif %}
     {% if unions %}<div class="relgroup"><h3>Свадьбы</h3>{% for u in unions %}<div class="small"><a href="{{ u.person1.get_absolute_url }}">{{ u.person1 }}</a> и <a href="{{ u.person2.get_absolute_url }}">{{ u.person2 }}</a>{% if u.start_date %}, {{ u.start_date }}{% endif %}</div>{% endfor %}</div>{% endif %}
   </div>
   <div class="card">

@@ -12,7 +12,7 @@ from django.urls import reverse
 from PIL import Image
 
 from . import dates, gedcom, geo, yamlio
-from .models import Comment, Family, Invitation, Membership, Partnership, Person, Photo, Place
+from .models import Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo, Place
 
 User = get_user_model()
 DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo-family.yaml"
@@ -605,7 +605,7 @@ class FamilyMapTests(Base):
         self.login(self.viewer)
         r, data = self.map_data()
         self.assertContains(r, 'id="map-data"')
-        self.assertEqual({p["name"] for p in data["places"]}, {"д. Ольховка", "Тверь", "Москва", "под Ржевом"})
+        self.assertLessEqual({"д. Ольховка", "Тверь", "Москва", "под Ржевом"}, {p["name"] for p in data["places"]})
         self.assertEqual(r.context["unmapped"], 1)            # Калинин без координат
         by_key = {p["key"]: p["id"] for p in data["people"]}
         tver = next(p["id"] for p in data["places"] if p["name"] == "Тверь")
@@ -635,3 +635,83 @@ class FamilyMapTests(Base):
         r, data = self.map_data()
         self.assertEqual(data["events"], [])
         self.assertContains(r, "Отметить места на карте")
+
+
+class LifeEventTests(Base):
+    def test_demo_events_timeline_and_route(self):
+        nik = Person.objects.get(family=self.family, key="nikolay-1925")
+        self.assertEqual([e.kind for e in nik.events.all()], ["education", "move", "work"])
+        self.login(self.viewer)
+        page = self.client.get(nik.get_absolute_url())
+        self.assertContains(page, "Жизненный путь")
+        kinds = [t["kind"] for t in page.context["timeline"]]
+        self.assertEqual(kinds[0], "birth")
+        self.assertEqual(kinds[-1], "death")
+        self.assertIn("event", kinds)
+        self.assertContains(page, "1946 — 1951")
+        names = [r["name"] for r in page.context["route"]]   # Калинин без координат — в маршрут не попадает
+        self.assertEqual(names[0], "д. Ольховка")
+        self.assertIn("Санкт-Петербург", names)
+        self.assertContains(page, 'data-route-map="life-route"')
+        self.assertNotContains(page, "＋ событие")            # зритель не редактирует
+        self.assertEqual(self.client.get(reverse("tree:event_new", args=["demo", nik.key])).status_code, 403)
+
+    def test_add_edit_delete_event(self):
+        p = Person.objects.get(family=self.family, key="sergey-1955")
+        self.login(self.editor)
+        url = reverse("tree:event_new", args=["demo", p.key])
+        r = self.client.post(url, {"kind": "military", "title": "в/ч 12345", "date_0": "1973", "date_1": "on",
+                                   "end_date_0": "1975", "place": "Мурманск, Россия"})
+        self.assertEqual(r.status_code, 302, r.content[:2000])
+        e = p.events.get()
+        self.assertEqual((e.date, e.end_date, e.place.label, e.family_id), ("ок. 1973", "1975", "Мурманск, Россия",
+                                                                         self.family.pk))
+        self.assertEqual(e.when, "ок. 1973 — 1975")
+        r = self.client.post(reverse("tree:event_edit", args=["demo", p.key, e.pk]),
+                             {"kind": "military", "date_0": "1976", "end_date_0": "1975"})
+        self.assertContains(r, "Окончание раньше начала")
+        self.client.post(reverse("tree:event_edit", args=["demo", p.key, e.pk]), {"delete": "1"})
+        self.assertFalse(p.events.exists())
+        other = Person.objects.get(family=self.family, key="nikolay-1925")
+        foreign = other.events.first()
+        self.assertEqual(self.client.get(reverse("tree:event_edit", args=["demo", p.key, foreign.pk])).status_code, 404)
+
+    def test_family_map_has_life_events(self):
+        self.login(self.viewer)
+        data = self.client.get(reverse("tree:map", args=["demo"])).context["map_data"]
+        life = [e for e in data["events"] if e["t"] == "life"]
+        self.assertTrue(any(e["label"] == "Эвакуация" and e["y"] == 1941 for e in life))
+        place = Place.objects.get(family=self.family, key="sverdlovsk")
+        self.assertContains(self.client.get(place.get_absolute_url()), "События жизни")
+
+    def test_yaml_roundtrip_and_old_files(self):
+        data = yamlio.export_data(self.family)
+        nik = next(p for p in data["people"] if p["key"] == "nikolay-1925")
+        self.assertEqual(nik["events"][0]["place"], "leningrad")
+        self.assertEqual(yamlio.import_data(yamlio.parse_yaml(yamlio.dump_yaml(data)),
+                                            family=self.family).summary(), "изменений нет")
+        del nik["events"]                                    # старый файл без events — события не трогаем
+        self.assertTrue(yamlio.import_data(data, family=self.family).ok)
+        self.assertEqual(LifeEvent.objects.filter(person__key="nikolay-1925").count(), 3)
+        nik["events"] = [{"kind": "award", "title": "медаль «За отвагу»", "date": "1945"}]
+        report = yamlio.import_data(data, family=self.family)
+        self.assertIn("события жизни — 1", report.summary())
+        self.assertEqual(list(LifeEvent.objects.filter(person__key="nikolay-1925").values_list("kind", flat=True)),
+                         ["award"])
+        nik["events"] = [{"kind": "flight", "date": "весной"}]
+        report = yamlio.import_data(data, family=self.family, dry_run=True)
+        self.assertTrue(any("kind" in e for e in report.errors) and any("date" in e for e in report.errors),
+                        report.errors)
+
+    def test_gedcom_events(self):
+        ged = gedcom.export(self.family)
+        self.assertIn("1 EDUC Ленинградский инженерно-строительный институт\n2 DATE FROM 1946 TO 1951", ged)
+        self.assertIn("1 EVEN\n2 TYPE Военная служба: Калининский фронт\n2 DATE FROM AUG 1941 TO 1943", ged)
+        self.assertIn("1 OCCU кузница", ged)
+
+    def test_merge_moves_events(self):
+        a = Place.objects.create(family=self.family, name="Ленинград")
+        e = LifeEvent.objects.create(person=Person.objects.get(family=self.family, key="sergey-1955"), place=a)
+        a.merge_into(Place.objects.get(family=self.family, key="leningrad"))
+        e.refresh_from_db()
+        self.assertEqual(e.place.key, "leningrad")

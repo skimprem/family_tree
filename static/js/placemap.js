@@ -42,6 +42,50 @@
     L.marker(ll, { icon: pin, keyboard: false, title: el.dataset.title || "" }).addTo(map);
   });
 
+  // ---------------------------------------------------------------- маршрут жизни (профиль человека)
+  document.querySelectorAll("[data-route-map]").forEach((el) => {
+    const pts = JSON.parse(document.getElementById(el.dataset.routeMap).textContent);
+    if (!pts.length) return;
+    const map = baseMap(el);
+    const line = [];
+    pts.forEach((p) => {
+      const last = line[line.length - 1];
+      if (!last || last[0] !== p.lat || last[1] !== p.lon) line.push([p.lat, p.lon]);
+    });
+    if (line.length > 1) {
+      L.polyline(line, { className: "route-line", weight: 3, interactive: false }).addTo(map);
+    }
+    const byPlace = new Map();
+    pts.forEach((p, i) => {
+      const k = p.lat + "," + p.lon;
+      if (!byPlace.has(k)) byPlace.set(k, { p, items: [] });
+      byPlace.get(k).items.push(Object.assign({ n: i + 1 }, p));
+    });
+    byPlace.forEach(({ p, items }) => {
+      const nums = items.map((x) => x.n);
+      const text = nums.length > 3 ? `${nums[0]}…${nums[nums.length - 1]}` : nums.join(",");
+      const w = Math.max(24, 12 + 7 * text.length);
+      const icon = L.divIcon({ className: "route-pin", html: `<span>${text}</span>`, iconSize: [w, 24] });
+      const box = document.createElement("div");
+      const a = document.createElement("a");
+      a.href = p.url;
+      a.textContent = p.name;
+      a.className = "fm-title";
+      box.append(a);
+      const ol = document.createElement("ul");
+      ol.className = "route-list";
+      items.forEach((x) => {
+        const li = document.createElement("li");
+        li.textContent = `${x.n}. ${x.label}${x.when ? ", " + x.when : ""}`;
+        ol.append(li);
+      });
+      box.append(ol);
+      L.marker([p.lat, p.lon], { icon, title: p.name }).bindPopup(box, { maxWidth: 280 }).addTo(map);
+    });
+    if (line.length > 1) map.fitBounds(L.latLngBounds(line), { padding: [30, 30], maxZoom: 10 });
+    else map.setView(line[0], 9);
+  });
+
   // ---------------------------------------------------------------- выбор точки
   const picker = document.querySelector("[data-place-picker]");
   if (!picker) return;

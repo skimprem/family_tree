@@ -9,7 +9,8 @@
   const people = new Map(data.people.map((p) => [p.id, p]));
   const places = new Map(data.places.map((p) => [p.id, p]));
   const TYPES = {
-    birth: "Родились", death: "Умерли", burial: "Похоронены", union: "Свадьбы", photo: "Фото и документы",
+    birth: "Родились", life: "События жизни", death: "Умерли", burial: "Похоронены", union: "Свадьбы",
+    photo: "Фото и документы",
   };
   const $ = (id) => document.getElementById(id);
 
@@ -123,6 +124,8 @@
           li.append(link(e.url, e.title));
         } else if (t === "union") {
           li.append(personLink(e.who[0]), " и ", personLink(e.who[1]));
+        } else if (t === "life") {
+          li.append(`${e.icon} `, personLink(e.who[0]), ": " + e.label);
         } else {
           li.append(personLink(e.who[0]));
         }
@@ -181,25 +184,39 @@
     }
   }
 
+  // путь человека: рождение → события жизни (по годам) → смерть → захоронение
+  const ORDER = { birth: 0, life: 1, union: 1, death: 2, burial: 3 };
+  const routes = new Map();
+  data.events.forEach((e) => {
+    if (!(e.t in ORDER) || e.t === "union") return;
+    const id = e.who[0];
+    if (!routes.has(id)) routes.set(id, []);
+    routes.get(id).push(e);
+  });
+  routes.forEach((list) => list.sort((a, b) =>
+    (ORDER[a.t] === 1 && ORDER[b.t] === 1)
+      ? (a.y ?? 1e5) - (b.y ?? 1e5)
+      : ORDER[a.t] - ORDER[b.t] || (a.y ?? 1e5) - (b.y ?? 1e5)));
+
   function drawPaths() {
     paths.clearLayers();
     if (!state.paths) return;
     const who = whoSet();
-    const born = new Map(), died = new Map();
-    data.events.forEach((e) => {
-      if (e.t === "birth") born.set(e.who[0], e);
-      if (e.t === "death" || (e.t === "burial" && !died.has(e.who[0]))) died.set(e.who[0], e);
-    });
-    born.forEach((b, id) => {
-      const d = died.get(id);
-      if (!d || d.pl === b.pl || (who && !who.has(id))) return;
-      if (state.year !== null && (d.y === null || d.y > state.year)) return;
-      const a = places.get(b.pl), z = places.get(d.pl);
+    routes.forEach((list, id) => {
+      if (who && !who.has(id)) return;
+      const pts = [];
+      list.forEach((e) => {
+        if (state.year !== null && (e.y === null || e.y > state.year)) return;
+        const pl = places.get(e.pl), last = pts[pts.length - 1];
+        if (!last || last.id !== pl.id) pts.push(pl);
+      });
+      if (pts.length < 2) return;
       const p = people.get(id);
-      L.polyline([[a.lat, a.lon], [z.lat, z.lon]], { className: `fm-path fm-path-${p.g}`, weight: 2 })
-        .bindTooltip(`${p.name}: ${a.name} → ${z.name}`, { sticky: true })
+      L.polyline(pts.map((pl) => [pl.lat, pl.lon]), { className: `fm-path fm-path-${p.g}`, weight: 2 })
+        .bindTooltip(`${p.name}: ${pts.map((pl) => pl.name).join(" → ")}`, { sticky: true })
         .addTo(paths);
-      L.circleMarker([z.lat, z.lon], { radius: 3, className: `fm-path-end fm-path-${p.g}`, interactive: false })
+      const end = pts[pts.length - 1];
+      L.circleMarker([end.lat, end.lon], { radius: 3, className: `fm-path-end fm-path-${p.g}`, interactive: false })
         .addTo(paths);
     });
   }

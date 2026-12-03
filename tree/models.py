@@ -237,6 +237,7 @@ class Place(models.Model):
             Person.objects.filter(**{field: self}).update(**{field: other})
         Partnership.objects.filter(start_place=self).update(start_place=other)
         Photo.objects.filter(place=self).update(place=other)
+        LifeEvent.objects.filter(place=self).update(place=other)
         extra = [n for n in [self.name, self.orig_name, *self.other_names_list]
                  if n and n not in (other.name, other.orig_name) and n not in other.other_names_list]
         if extra:
@@ -476,6 +477,77 @@ class Partnership(models.Model):
                 models.Q(person1_id=self.person2_id, person2_id=self.person1_id) |
                 models.Q(person1_id=self.person1_id, person2_id=self.person2_id)).exclude(pk=self.pk).exists():
             raise ValidationError("Такой союз уже есть")
+
+
+class LifeEvent(models.Model):
+    """Событие жизни: учёба, служба, переезд, эвакуация… — с датой (или периодом) и местом."""
+    KINDS = [
+        ("residence", "Проживание"), ("move", "Переезд"), ("education", "Учёба"), ("work", "Работа"),
+        ("military", "Военная служба"), ("evacuation", "Эвакуация"), ("repression", "Репрессия, ссылка"),
+        ("emigration", "Эмиграция"), ("baptism", "Крещение"), ("award", "Награда"), ("other", "Другое"),
+    ]
+    # GEDCOM 5.5.1: стандартный тег или EVEN с TYPE
+    GEDCOM_TAGS = {"residence": "RESI", "education": "EDUC", "work": "OCCU", "emigration": "EMIG",
+                   "baptism": "BAPM"}
+    ICONS = {"residence": "🏠", "move": "🧳", "education": "🎓", "work": "🛠", "military": "🎖",
+             "evacuation": "🚂", "repression": "⛓", "emigration": "🛳", "baptism": "✝", "award": "🏅",
+             "other": "•"}
+
+    family = models.ForeignKey(Family, on_delete=models.CASCADE, related_name="life_events")
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField("Тип", max_length=12, choices=KINDS, default="other")
+    title = models.CharField("Что", max_length=200, blank=True,
+                             help_text="Например: Тверской пединститут, 3-й Белорусский фронт, завод «Пролетарка»")
+    date = models.CharField("Дата / начало", max_length=40, blank=True, validators=[validate_fuzzy_date])
+    end_date = models.CharField("Окончание", max_length=40, blank=True, validators=[validate_fuzzy_date],
+                                help_text="Для периода: учёба, служба, жизнь в городе")
+    place = models.ForeignKey(Place, verbose_name="Место", null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name="events")
+    description = models.TextField("Подробности", blank=True, help_text="Поддерживается Markdown")
+    date_sort = models.IntegerField(null=True, editable=False, db_index=True)
+
+    class Meta:
+        verbose_name = "событие жизни"
+        verbose_name_plural = "события жизни"
+        ordering = [models.F("date_sort").asc(nulls_last=True), "pk"]
+
+    def __str__(self):
+        return self.label
+
+    @property
+    def label(self):
+        return f"{self.get_kind_display()}: {self.title}" if self.title else self.get_kind_display()
+
+    @property
+    def icon(self):
+        return self.ICONS.get(self.kind, "•")
+
+    @property
+    def when(self):
+        """«1941–1945», «с 1950», «ок. 1930»."""
+        a, b = dates.safe_parse(self.date), dates.safe_parse(self.end_date)
+        a_text = a.display() if a else self.date
+        b_text = b.display() if b else self.end_date
+        if a_text and b_text:
+            return f"{a_text} — {b_text}"
+        if b_text:
+            return f"до {b_text}"
+        return a_text
+
+    def get_absolute_url(self):
+        return self.person.get_absolute_url() + f"#event-{self.pk}"
+
+    def clean(self):
+        a, b = dates.safe_parse(self.date), dates.safe_parse(self.end_date)
+        if a and b and (b.year_to or b.year) < a.year:
+            raise ValidationError({"end_date": "Окончание раньше начала"})
+
+    def save(self, *args, **kwargs):
+        d = dates.safe_parse(self.date) or dates.safe_parse(self.end_date)
+        self.date_sort = d.sort_key if d else None
+        if self.person_id and not self.family_id:
+            self.family_id = self.person.family_id
+        super().save(*args, **kwargs)
 
 
 def photo_upload_to(instance, filename):

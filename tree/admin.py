@@ -1,6 +1,7 @@
 from django.contrib import admin
 
-from .models import Activity, Comment, Family, Invitation, Membership, Partnership, Person, Photo, PhotoTag, Place
+from .models import (Activity, Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo, PhotoTag,
+                     Place)
 
 
 class MembershipInline(admin.TabularInline):
@@ -18,8 +19,16 @@ class FamilyAdmin(admin.ModelAdmin):
     raw_id_fields = ["root_person"]
 
 
+class LifeEventInline(admin.TabularInline):
+    model = LifeEvent
+    extra = 0
+    fields = ("kind", "title", "date", "end_date", "place", "description")
+    raw_id_fields = ["place"]
+
+
 @admin.register(Person)
 class PersonAdmin(admin.ModelAdmin):
+    inlines = [LifeEventInline]
     list_display = ("full_name", "family", "key", "birth_date", "death_date", "gender")
     list_filter = ("family", "gender", "is_living")
     search_fields = ("last_name", "first_name", "middle_name", "maiden_name", "orig_last_name", "orig_first_name",

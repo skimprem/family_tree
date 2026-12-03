@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}{% if event %}{{ event.label }}{% else %}Новое событие{% endif %} · {{ person.full_name }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <h1>{% if event %}Событие{% else %}Новое событие{% endif %}: <a href="{{ person.get_absolute_url }}">{{ person.full_name }}</a></h1>
+  <p class="muted small">Учёба, служба, работа, переезды, эвакуация — всё, что было в жизни и где. События с местом появятся
+    на карте: в профиле — маршрутом жизни, на карте семьи — в «Путях».</p>
+  <form method="post">{% csrf_token %}
+    <div class="form-grid">{% include "_form.html" %}</div>{% include "tree/_places_datalist.html" %}
+    <div class="row"><button class="btn primary">Сохранить</button><a class="btn" href="{{ person.get_absolute_url }}#life">Отмена</a><div class="spacer"></div>
+    {% if event %}<button class="btn danger" name="delete" value="1" data-confirm="Удалить событие?">Удалить</button>{% endif %}</div>
+  </form>
+</div>
+{% endblock %}

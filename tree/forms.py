@@ -7,8 +7,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from . import dates, geo
-from .models import (ROLE_CHOICES, Comment, Family, Invitation, Membership, Partnership, Person, Photo, Place,
-                     make_slug, validate_fuzzy_date)
+from .models import (ROLE_CHOICES, Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo,
+                     Place, make_slug, validate_fuzzy_date)
 
 DATE_HELP = "Например: 1890, 05.1890, 12.05.1890, до 1917, 1890-1895. Приблизительная — отметьте «не точно»"
 
@@ -282,6 +282,33 @@ class MultipleFileField(forms.FileField):
         if isinstance(data, (list, tuple)):
             return [single(d, initial) for d in data]
         return [single(data, initial)] if data else single(data, initial)
+
+
+class LifeEventForm(PlacesMixin, forms.ModelForm):
+    place_fields = ("place",)
+    place = PlaceField("Место")
+
+    class Meta:
+        model = LifeEvent
+        formfield_callback = fuzzy_date_formfield
+        fields = ["kind", "title", "date", "end_date", "place", "description"]
+        widgets = {"description": forms.Textarea(attrs={"rows": 5})}
+
+    def __init__(self, *args, person, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instance.person, self.instance.family = person, person.family
+        self.init_places(person.family)
+        self.fields["end_date"].help_text = "Для периода: учёба, служба, жизнь в городе"
+
+    def clean_place(self, name="place"):
+        return PlacesMixin.clean_place(self, name)
+
+    def save(self, commit=True):
+        event = super().save(commit=False)
+        self.save_places(event)
+        if commit:
+            event.save()
+        return event
 
 
 class PhotoUploadForm(PlacesMixin, forms.Form):

@@ -38,6 +38,13 @@
         child_order: 0
         avatar: photo-12         # ключ фото с портретом
         linked: petrovy/ivan     # этот же человек в другой семье: <slug семьи>/<ключ>
+        events:                  # события жизни; нет ключа events — события человека не меняются
+          - {kind: education, title: Тверской пединститут, date: 1968, end: 1973, place: tver}
+          - kind: military       # residence / move / education / work / military / evacuation /
+            date: 1941           # repression / emigration / baptism / award / other
+            end: 1945
+            title: 3-й Белорусский фронт
+            description: Текст в Markdown.
         bio: |
           Текст в Markdown.
     partnerships:
@@ -80,12 +87,14 @@ from django.core.files import File
 from django.db import transaction
 
 from . import dates, geo
-from .models import (LANGUAGES, ROLE_LEVEL, Family, Membership, Partnership, Person, Photo, PhotoTag, Place, log,
-                     make_slug)
+from .models import (LANGUAGES, ROLE_LEVEL, Family, LifeEvent, Membership, Partnership, Person, Photo, PhotoTag,
+                     Place, log, make_slug)
 
 PERSON_TEXT = ["last_name", "first_name", "middle_name", "maiden_name", "occupation", "bio"]
 PERSON_KEYS = set(PERSON_TEXT) | {"key", "gender", "birth", "death", "living", "father", "mother", "child_order",
-                                  "avatar", "linked", "original"}
+                                  "avatar", "linked", "original", "events"}
+LIFE_KEYS = {"kind", "title", "date", "end", "place", "description"}
+LIFE_KINDS = {code for code, _ in LifeEvent.KINDS}
 ORIG_KEYS = {"lang", "last_name", "first_name", "middle_name", "maiden_name"}
 PLACE_KEYS = {"key", "name", "region", "original", "other_names", "coords", "precision", "note"}
 PRECISION_CODES = {code for code, _ in geo.PRECISIONS}
@@ -132,7 +141,7 @@ def _clean(d):
 # ---------------------------------------------------------------- выгрузка
 def export_data(family: Family, include_members=False) -> dict:
     people = family.people.select_related("father", "mother", "avatar", "linked_person__family", "birth_place",
-                                          "death_place", "burial_place")
+                                          "death_place", "burial_place").prefetch_related("events__place")
     data = {
         "family": _clean({"slug": family.slug, "name": family.name, "description": family.description,
                           "root": family.root_person.key if family.root_person else ""}),
@@ -164,6 +173,9 @@ def export_data(family: Family, include_members=False) -> dict:
             "child_order": p.child_order,
             "avatar": p.avatar.key if p.avatar else "",
             "linked": f"{p.linked_person.family.slug}/{p.linked_person.key}" if p.linked_person else "",
+            "events": [_clean({"kind": e.kind, "title": e.title, "date": e.date, "end": e.end_date,
+                               "place": _key(e.place), "description": e.description})
+                       for e in p.events.all()],
             "bio": p.bio,
         }))
     for u in family.partnerships.select_related("person1", "person2", "start_place"):
@@ -233,7 +245,7 @@ class Report:
         getattr(self, bucket)[kind] = getattr(self, bucket).get(kind, 0) + 1
 
     def summary(self):
-        names = {"people": "люди", "partnerships": "союзы", "photos": "фото", "members": "участники",
+        names = {"people": "люди", "events": "события жизни", "partnerships": "союзы", "photos": "фото", "members": "участники",
                  "places": "места",
                  "families": "семьи", "family": "описание семьи"}
         parts = []
@@ -273,6 +285,34 @@ def _event(value, name, path, report):
         except ValueError as e:
             report.errors.append(f"{path}.{name}.date: «{d}» — {e}")
     return {k: ("" if v is None else str(v)) for k, v in value.items()}
+
+
+def _life_events(value, path, report):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        report.errors.append(f"{path}: ожидается список событий")
+        return []
+    out = []
+    for i, e in enumerate(value):
+        p = f"{path}[{i}]"
+        if not isinstance(e, dict):
+            report.errors.append(f"{p}: ожидается словарь {{kind, title, date, end, place, description}}")
+            continue
+        _unknown(e, LIFE_KEYS, p, report)
+        kind = _s(e.get("kind")) or "other"
+        if kind not in LIFE_KINDS:
+            report.errors.append(f"{p}.kind: «{kind}», допустимо: {', '.join(sorted(LIFE_KINDS))}")
+        for f in ("date", "end"):
+            if _s(e.get(f)):
+                try:
+                    dates.parse(_s(e.get(f)))
+                except ValueError as err:
+                    report.errors.append(f"{p}.{f}: «{_s(e.get(f))}» — {err}")
+        out.append({"kind": kind, "title": _s(e.get("title")), "date": _s(e.get("date")),
+                    "end_date": _s(e.get("end")), "place": _s(e.get("place")),
+                    "description": _s(e.get("description"))})
+    return out
 
 
 def _original(value, allowed, path, report):
@@ -388,6 +428,7 @@ def validate(data, report: Report, family: Family | None):
             item["child_order"] = int(p.get("child_order") or 0)
         except (TypeError, ValueError):
             report.errors.append(f"{path}.child_order: должно быть число")
+        item["events"] = _life_events(p["events"], f"{path}.events", report) if "events" in p else None
         if item["living"] and item["death"].get("date"):
             report.errors.append(f"{path}: living: true, но указана дата смерти")
         people.append(item)
@@ -667,6 +708,22 @@ def _apply(norm, report, user, family, files, prune):
         if (dict(report.created), dict(report.updated)) != before:
             touched.add(item["key"])
         existing[item["key"]] = person
+
+    # 1б) события жизни: если список в файле есть и отличается — заменяем целиком
+    for item in norm["people"]:
+        if item["events"] is None:
+            continue
+        person = existing[item["key"]]
+        wanted = [(e["kind"], e["title"], e["date"], e["end_date"], place_of(e["place"]), e["description"])
+                  for e in item["events"]]
+        current = [(e.kind, e.title, e.date, e.end_date, e.place, e.description)
+                   for e in person.events.select_related("place")] if person.pk else []
+        if wanted != current:
+            person.events.all().delete()
+            for kind, title, date, end_date, place, description in wanted:
+                LifeEvent.objects.create(family=family, person=person, kind=kind, title=title, date=date,
+                                         end_date=end_date, place=place, description=description)
+            report.count("updated" if current else "created", "events")
 
     # 2) фото (до аватаров)
     photos = {p.key: p for p in family.photos.all()}

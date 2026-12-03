@@ -19,6 +19,14 @@ places:   # координаты — для карты семьи; осталь�
     name: под Ржевом
     coords: [56.2624, 34.3282]
     precision: region
+  - key: sverdlovsk
+    name: Екатеринбург
+    other_names: [Свердловск (1924–1991)]
+    coords: [56.8389, 60.6057]
+  - key: leningrad
+    name: Санкт-Петербург
+    other_names: [Ленинград (1924–1991)]
+    coords: [59.9386, 30.3141]
 people:
   - key: fedor-1898
     last_name: Воронцов
@@ -28,6 +36,9 @@ people:
     birth: {date: ок. 1898, place: "д. Ольховка, Тверская губ."}
     death: {date: 1943, place: под Ржевом}
     occupation: кузнец
+    events:
+      - {kind: work, title: кузница, date: 1920, end: 1941, place: d-olkhovka-tverskaya-gub}
+      - {kind: military, title: Калининский фронт, date: 08.1941, end: 1943, place: pod-rzhevom}
     bio: |
       Кузнец в родной деревне. Призван в 1941 году, погиб в 1943-м.
   - key: praskovya-1902
@@ -46,6 +57,14 @@ people:
     birth: {date: 03.05.1925, place: д. Ольховка}
     death: {date: 1998, place: Тверь}
     occupation: инженер-строитель
+    events:
+      - kind: education
+        title: Ленинградский инженерно-строительный институт
+        date: 1946
+        end: 1951
+        place: leningrad
+      - {kind: move, title: по распределению, date: 1951, place: Калинин}
+      - {kind: work, title: трест «Калининстрой», date: 1951, end: 1985, place: tver}
     father: fedor-1898
     mother: praskovya-1902
   - key: mariya-1928
@@ -66,6 +85,13 @@ people:
     birth: {date: 1930, place: Калинин}
     death: {date: 2015, place: Тверь}
     occupation: учитель
+    events:
+      - kind: evacuation
+        date: 10.1941
+        end: 1943
+        place: sverdlovsk
+        description: С матерью и младшим братом, эшелоном с заводом.
+      - {kind: work, title: школа № 5, date: 1952, end: 1990, place: tver}
   - key: sergey-1955
     last_name: Воронцов
     first_name: Сергей

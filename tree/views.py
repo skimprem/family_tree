@@ -10,8 +10,8 @@ from django.views.decorators.http import require_POST
 
 from . import dates
 from .access import get_family
-from .forms import CommentForm, FamilyForm, PartnershipForm, PersonForm, PlaceForm
-from .models import Activity, Comment, Family, Membership, Partnership, Person, Place, log, normalize
+from .forms import CommentForm, FamilyForm, LifeEventForm, PartnershipForm, PersonForm, PlaceForm
+from .models import Activity, Comment, Family, LifeEvent, Membership, Partnership, Person, Place, log, normalize
 
 
 def home(request):
@@ -134,6 +134,11 @@ def family_map(request, slug):
                 ("burial", p.burial_place_id, p.death_date if p.burial_place_id != p.death_place_id else "", death_y)):
             if place_id in places:
                 events.append({"t": kind, "pl": place_id, "who": [p.pk], "y": y, "d": display(date_text)})
+    for ev in family.life_events.filter(place__isnull=False):
+        if ev.place_id in places:
+            d = dates.safe_parse(ev.date) or dates.safe_parse(ev.end_date)
+            events.append({"t": "life", "pl": ev.place_id, "who": [ev.person_id], "y": d.year if d else None,
+                           "d": ev.when, "label": ev.label, "icon": ev.icon})
     for u in family.partnerships.filter(start_place__isnull=False):
         if u.start_place_id in places:
             events.append({"t": "union", "pl": u.start_place_id, "who": [u.person1_id, u.person2_id],
@@ -195,11 +200,65 @@ def person_detail(request, slug, key):
     backlinks = [p for p in Person.objects.filter(linked_person=person).select_related("family")
                  if p.family.can_view(request.user)]
     comments = [c for c in person.comments.select_related("author") if c.visible_to(request.user, family)]
+    timeline = life_timeline(person, partnerships)
+    route = [{"lat": t["place"].lat, "lon": t["place"].lon, "name": t["place"].display, "label": t["label"],
+              "when": t["when"], "url": t["place"].get_absolute_url()}
+             for t in timeline if t["place"] and t["place"].has_coords]
     return render(request, "tree/person.html", {
+        "timeline": timeline, "route": route, "event_kinds": LifeEvent.KINDS[:7],
         "person": person, "partnerships": partnerships, "other_children": other_children,
         "siblings": person.siblings(), "photos": person.photos.all()[:24],
         "linked": linked, "backlinks": backlinks, "comments": comments, "comment_form": CommentForm(),
     })
+
+
+def life_timeline(person, partnerships):
+    """Жизненный путь по порядку: рождение, события, браки, смерть, захоронение."""
+    female = person.gender == "F"
+    items = []
+
+    def add(kind, icon, label, date_text, place, sort_default, event=None, description="", end_text=""):
+        if not (date_text or place or end_text or event):
+            return
+        d = dates.safe_parse(date_text) or dates.safe_parse(end_text)
+        when = event.when if event else (d.display() if d else date_text)
+        items.append({"kind": kind, "icon": icon, "label": label, "when": when, "place": place,
+                      "event": event, "description": description,
+                      "sort": d.sort_key if d else sort_default})
+
+    add("birth", "✦", "Родилась" if female else "Родился", person.birth_date, person.birth_place, -1)
+    for e in person.events.select_related("place"):
+        add("event", e.icon, e.label, e.date, e.place, 10 ** 9 - 1, event=e, description=e.description,
+            end_text=e.end_date)
+    for item in partnerships:
+        u = item["union"]
+        add("union", "⚭", f"{u.get_kind_display()}: {item['partner'].full_name}", u.start_date, u.start_place,
+            10 ** 9 - 1)
+    if not person.is_living:
+        add("death", "✝", "Умерла" if female else "Умер", person.death_date, person.death_place, 10 ** 9)
+        if person.burial_place_id and person.burial_place_id != person.death_place_id:
+            add("burial", "⚘", "Похоронена" if female else "Похоронен", "", person.burial_place,
+                (items[-1]["sort"] + 1) if items and items[-1]["kind"] == "death" else 10 ** 9 + 1)
+    items.sort(key=lambda t: t["sort"])
+    return items
+
+
+def event_edit(request, slug, key, pk=None):
+    family = get_family(request, slug, "edit")
+    person = get_object_or_404(Person, family=family, key=key)
+    event = get_object_or_404(LifeEvent, person=person, pk=pk) if pk else None
+    form = LifeEventForm(request.POST or None, instance=event, person=person,
+                         initial={"kind": request.GET.get("kind", "other")})
+    if request.method == "POST":
+        if "delete" in request.POST and event:
+            event.delete()
+            log(family, request.user, f"удалил(а) событие «{event.label}» у", person)
+            return redirect(person.get_absolute_url() + "#life")
+        if form.is_valid():
+            obj = form.save()
+            log(family, request.user, f"{'изменил(а)' if event else 'добавил(а)'} событие «{obj.label}» у", person)
+            return redirect(person.get_absolute_url() + f"#event-{obj.pk}")
+    return render(request, "tree/event_form.html", {"form": form, "person": person, "event": event})
 
 
 RELATIONS = {
@@ -393,6 +452,7 @@ def place_detail(request, slug, key):
         "born": place.born.order_by(by_year), "died": place.died.order_by(by_year),
         "buried": place.buried.order_by(by_year),
         "unions": place.unions.select_related("person1", "person2"),
+        "events": place.events.select_related("person"),
         "photos": place.photos.all()[:24],
     })
 
