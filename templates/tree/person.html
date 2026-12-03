@@ -16,6 +16,7 @@
       </dl>
       <div class="row">
         <a class="btn primary" href="{% url 'tree:tree' family.slug %}?focus={{ person.key }}">Показать в древе</a>
+        <a class="btn" href="{% url 'tree:map' family.slug %}?line=anc&amp;person={{ person.key }}&amp;paths=1" title="Где жили предки">Предки на карте</a>
         {% if can_edit %}<a class="btn" href="{% url 'tree:person_edit' family.slug person.key %}">Редактировать</a>
         <a class="btn" href="{% url 'tree:photo_upload' family.slug %}?person={{ person.key }}">＋ Фото</a>{% endif %}
         <form method="post" action="{% url 'tree:set_me' family.slug %}" class="inline-form">{% csrf_token %}<button class="btn small" name="person" value="{{ person.pk }}" style="font-size:.85rem;color:var(--text)">Это я</button></form>

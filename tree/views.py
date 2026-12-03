@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
+from . import dates
 from .access import get_family
 from .forms import CommentForm, FamilyForm, PartnershipForm, PersonForm, PlaceForm
 from .models import Activity, Comment, Family, Membership, Partnership, Person, Place, log, normalize
@@ -104,6 +105,57 @@ def tree_json(request, slug):
     unions = [[u.person1_id, u.person2_id, u.divorced] for u in family.partnerships.all()]
     return JsonResponse({"people": people, "unions": unions,
                          "root": family.root_person_id, "can_edit": family.can_edit(request.user)})
+
+
+def family_map(request, slug):
+    """Карта семьи: места с координатами и события в них. Данные — в странице, рисует браузер."""
+    family = get_family(request, slug)
+    places = {}
+    for pl in family.places.filter(lat__isnull=False, lon__isnull=False):
+        places[pl.pk] = {"id": pl.pk, "key": pl.key, "name": pl.display, "region": pl.region,
+                         "lat": pl.lat, "lon": pl.lon, "prec": pl.geo_precision, "url": pl.get_absolute_url()}
+
+    def year(text):
+        d = dates.safe_parse(text)
+        return d.year if d else None
+
+    def display(text):
+        d = dates.safe_parse(text)
+        return d.display() if d else (text or "")
+
+    people, events = [], []
+    for p in family.people.order_by(Lower("last_name"), Lower("first_name"), "pk"):
+        people.append({"id": p.pk, "key": p.key, "name": p.full_name, "g": p.gender, "years": p.lifespan,
+                       "url": p.get_absolute_url(), "f": p.father_id, "m": p.mother_id})
+        death_y = year(p.death_date)
+        for kind, place_id, date_text, y in (
+                ("birth", p.birth_place_id, p.birth_date, year(p.birth_date)),
+                ("death", p.death_place_id, p.death_date, death_y),
+                ("burial", p.burial_place_id, p.death_date if p.burial_place_id != p.death_place_id else "", death_y)):
+            if place_id in places:
+                events.append({"t": kind, "pl": place_id, "who": [p.pk], "y": y, "d": display(date_text)})
+    for u in family.partnerships.filter(start_place__isnull=False):
+        if u.start_place_id in places:
+            events.append({"t": "union", "pl": u.start_place_id, "who": [u.person1_id, u.person2_id],
+                           "y": year(u.start_date), "d": display(u.start_date)})
+    for ph in family.photos.filter(place__isnull=False).prefetch_related("tags"):
+        if ph.place_id in places:
+            events.append({"t": "photo", "pl": ph.place_id, "who": [t.person_id for t in ph.tags.all()],
+                           "y": year(ph.date), "d": display(ph.date), "title": str(ph),
+                           "url": ph.get_absolute_url(), "thumb": ph.url()})
+
+    focus = family.people.filter(key=request.GET.get("person")).first() if request.GET.get("person") else None
+    if focus is None:
+        me = Membership.objects.filter(family=family, user=request.user).values_list("person_id", flat=True).first()
+        focus_id = me or family.root_person_id
+    else:
+        focus_id = focus.pk
+    total_places = family.places.count()
+    return render(request, "tree/map.html", {
+        "map_data": {"places": list(places.values()), "people": people, "events": events, "focus": focus_id,
+                     "line": request.GET.get("line", "all"), "place": request.GET.get("place", "")},
+        "unmapped": total_places - len(places), "mapped": len(places),
+    })
 
 
 def people_list(request, slug):

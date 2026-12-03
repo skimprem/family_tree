@@ -7,6 +7,18 @@ family:
     Пример древа: четыре поколения, второй брак, неточные даты.
     Можно смело править и удалять.
   root: aleksey-1988
+places:   # координаты — для карты семьи; остальные места создаются из названий у людей
+  - key: d-olkhovka-tverskaya-gub
+    name: д. Ольховка
+    region: Тверская губ.
+    coords: [57.05, 34.95]
+    precision: approx      # деревня вымышленная
+  - {key: tver, name: Тверь, coords: [56.8587, 35.9176]}
+  - {key: moskva, name: Москва, coords: [55.7558, 37.6173]}
+  - key: pod-rzhevom
+    name: под Ржевом
+    coords: [56.2624, 34.3282]
+    precision: region
 people:
   - key: fedor-1898
     last_name: Воронцов

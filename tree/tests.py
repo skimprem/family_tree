@@ -500,7 +500,7 @@ class GeoTests(Base):
         return self.client.post(reverse("tree:place_edit", args=["demo", place.key]), data)
 
     def test_place_form_coords(self):
-        place = Place.objects.get(family=self.family, name="Тверь")
+        place = Place.objects.get(family=self.family, name="Калинин")
         self.login(self.editor)
         page = self.client.get(reverse("tree:place_edit", args=["demo", place.key]))
         self.assertContains(page, "data-place-picker")
@@ -518,15 +518,15 @@ class GeoTests(Base):
         self.assertContains(page, "data-place-map")
         self.assertContains(page, "56.85, 35.9")
         listing = self.client.get(reverse("tree:places", args=["demo"]) + "?nocoords=1")
-        self.assertNotContains(listing, ">Тверь<")
+        self.assertNotContains(listing, ">Калинин<")
         self.login(self.editor)
         self.assertEqual(self.place_post(place, coords="").status_code, 302)   # пустое поле — координаты убраны
         place.refresh_from_db()
         self.assertFalse(place.has_coords)
 
     def test_merge_keeps_coords(self):
-        a = Place.objects.create(family=self.family, name="Тверь-дубль", lat=56.86, lon=35.9)
-        b = Place.objects.get(family=self.family, name="Тверь")
+        a = Place.objects.create(family=self.family, name="Калинин-дубль", lat=56.86, lon=35.9)
+        b = Place.objects.get(family=self.family, name="Калинин")
         a.merge_into(b)
         b.refresh_from_db()
         self.assertEqual((b.lat, b.lon), (56.86, 35.9))
@@ -593,3 +593,45 @@ class ApproxDateTests(Base):
             "date_0": "1950", "date_1": "on"})
         self.assertEqual(r.status_code, 302, r.content[:2000])
         self.assertEqual(Photo.objects.filter(family=self.family).latest("pk").date, "ок. 1950")
+
+
+class FamilyMapTests(Base):
+    def map_data(self, query=""):
+        r = self.client.get(reverse("tree:map", args=["demo"]) + query)
+        self.assertEqual(r.status_code, 200)
+        return r, r.context["map_data"]
+
+    def test_map_data_and_access(self):
+        self.login(self.viewer)
+        r, data = self.map_data()
+        self.assertContains(r, 'id="map-data"')
+        self.assertEqual({p["name"] for p in data["places"]}, {"д. Ольховка", "Тверь", "Москва", "под Ржевом"})
+        self.assertEqual(r.context["unmapped"], 1)            # Калинин без координат
+        by_key = {p["key"]: p["id"] for p in data["people"]}
+        tver = next(p["id"] for p in data["places"] if p["name"] == "Тверь")
+        deaths = sorted((e["y"], e["who"][0]) for e in data["events"] if e["t"] == "death" and e["pl"] == tver)
+        self.assertIn((1979, by_key["praskovya-1902"]), deaths)
+        fedor = next(e for e in data["events"] if e["t"] == "birth" and e["who"] == [by_key["fedor-1898"]])
+        self.assertEqual((fedor["y"], fedor["d"]), (1898, "ок. 1898"))
+        union = next(e for e in data["events"] if e["t"] == "union" and e["y"] == 1923)
+        self.assertEqual(set(union["who"]), {by_key["fedor-1898"], by_key["praskovya-1902"]})
+        self.assertFalse(any(e["pl"] not in {p["id"] for p in data["places"]} for e in data["events"]))
+        self.login(self.stranger)
+        self.assertEqual(self.client.get(reverse("tree:map", args=["demo"])).status_code, 404)
+
+    def test_map_focus_from_query(self):
+        self.login(self.viewer)
+        _, data = self.map_data("?line=anc&person=nikolay-1925")
+        self.assertEqual(data["focus"], Person.objects.get(family=self.family, key="nikolay-1925").pk)
+        self.assertEqual(data["line"], "anc")
+        _, data = self.map_data()
+        self.assertEqual(data["focus"], self.family.root_person_id)
+        person = Person.objects.get(family=self.family, key="nikolay-1925")
+        self.assertContains(self.client.get(person.get_absolute_url()), "Предки на карте")
+
+    def test_map_without_coords(self):
+        Place.objects.filter(family=self.family).update(lat=None, lon=None)
+        self.login(self.editor)
+        r, data = self.map_data()
+        self.assertEqual(data["events"], [])
+        self.assertContains(r, "Отметить места на карте")

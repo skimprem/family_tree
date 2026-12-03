@@ -17,6 +17,7 @@
   {% if place.has_coords %}
     <div class="map place-map" data-place-map data-lat="{{ place.lat|stringformat:'f' }}" data-lon="{{ place.lon|stringformat:'f' }}" data-precision="{{ place.geo_precision }}" data-title="{{ place.name }}"></div>
     <div class="small muted map-links">{{ place.coords_text }}{% if place.geo_precision != "exact" %} · {{ place.get_geo_precision_display }}{% endif %} ·
+      <a href="{% url 'tree:map' family.slug %}?place={{ place.key }}">на карте семьи</a> ·
       открыть в <a href="https://www.openstreetmap.org/?mlat={{ place.lat|stringformat:'f' }}&amp;mlon={{ place.lon|stringformat:'f' }}#map=12/{{ place.lat|stringformat:'f' }}/{{ place.lon|stringformat:'f' }}" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>,
       <a href="https://www.google.com/maps/search/?api=1&amp;query={{ place.lat|stringformat:'f' }},{{ place.lon|stringformat:'f' }}" target="_blank" rel="noopener noreferrer">Google</a>,
       <a href="https://yandex.ru/maps/?pt={{ place.lon|stringformat:'f' }},{{ place.lat|stringformat:'f' }}&amp;z=12&amp;l=map" target="_blank" rel="noopener noreferrer">Яндекс</a></div>

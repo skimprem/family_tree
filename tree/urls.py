@@ -14,6 +14,7 @@ urlpatterns = [
     path("f/<slug:slug>/", views.family_detail, name="family"),
     path("f/<slug:slug>/tree/", views.tree_view, name="tree"),
     path("f/<slug:slug>/tree.json", views.tree_json, name="tree_json"),
+    path("f/<slug:slug>/map/", views.family_map, name="map"),
     path("f/<slug:slug>/people/", views.people_list, name="people"),
     path("f/<slug:slug>/p/new/", views.person_edit, name="person_new"),
     path("f/<slug:slug>/p/<slug:key>/", views.person_detail, name="person"),

@@ -11,16 +11,20 @@
 
   const pin = L.divIcon({ className: "map-pin", html: "<span></span>", iconSize: [26, 26], iconAnchor: [13, 26] });
 
-  function baseMap(el) {
-    const map = L.map(el, { scrollWheelZoom: false, worldCopyJump: true });
+  function baseMap(el, opts) {
+    const fullPage = opts && opts.fullPage;
+    const map = L.map(el, { scrollWheelZoom: !!fullPage, worldCopyJump: true });
     L.tileLayer(cfg.tiles, { maxZoom: cfg.maxZoom, attribution: cfg.attribution, referrerPolicy: REFERRER })
       .addTo(map);
     map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-    // колесо масштабирует только после клика по карте — иначе страница «застревает» при прокрутке
-    map.on("click focus", () => map.scrollWheelZoom.enable());
-    map.on("mouseout blur", () => map.scrollWheelZoom.disable());
+    if (!fullPage) {
+      // в странице колесо масштабирует только после клика по карте — иначе прокрутка «застревает»
+      map.on("click focus", () => map.scrollWheelZoom.enable());
+      map.on("mouseout blur", () => map.scrollWheelZoom.disable());
+    }
     return map;
   }
+  window.FamilyMaps = { cfg, baseMap, pin, RADIUS };
 
   function fitArea(map, ll, precision) {
     map.setView(ll, 11);

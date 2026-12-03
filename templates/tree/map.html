@@ -1,0 +1,44 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Карта · {{ family.name }}{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block footer %}{% endblock %}
+{% block head %}{% include "tree/_map_head.html" %}<style>main.wide{height:calc(100vh - 52px)}</style>{% endblock %}
+{% block content %}
+<div class="tree-toolbar map-toolbar">
+  <div class="seg" id="map-types" title="Какие события показывать">
+    <button type="button" data-type="birth" class="on">Рождения</button>
+    <button type="button" data-type="death" class="on">Смерти</button>
+    <button type="button" data-type="burial" class="on">Захоронения</button>
+    <button type="button" data-type="union" class="on">Свадьбы</button>
+    <button type="button" data-type="photo" class="on">Фото</button>
+  </div>
+  <label class="small muted" style="margin:0">Кто
+    <select id="map-line">
+      <option value="all">все люди</option>
+      <option value="self">только</option>
+      <option value="anc">предки</option>
+      <option value="father">линия отца</option>
+      <option value="mother">линия матери</option>
+      <option value="desc">потомки</option>
+    </select></label>
+  <select id="map-person" hidden aria-label="Человек"></select>
+  <div class="seg"><button type="button" id="map-paths" title="Линии от места рождения к месту смерти">Пути</button></div>
+  <div class="spacer"></div>
+  <span class="small muted" id="map-summary"></span>
+</div>
+<div class="map-wrap">
+  <div id="family-map" class="family-map"></div>
+  {% if not mapped %}
+  <div class="map-empty card"><p>На карте пока ничего нет: ни у одного места не указаны координаты.</p>
+    {% if can_edit %}<a class="btn primary" href="{% url 'tree:places' family.slug %}?nocoords=1">Отметить места на карте</a>{% endif %}</div>
+  {% endif %}
+  <div class="map-timeline card" id="map-timeline" hidden>
+    <button type="button" class="btn" id="map-play" title="Показать, как семья расселялась">▶</button>
+    <input type="range" id="map-year" aria-label="Год">
+    <span class="map-year-label" id="map-year-label"></span>
+  </div>
+  {% if unmapped and can_edit %}<a class="map-unmapped small" href="{% url 'tree:places' family.slug %}?nocoords=1">Не отмечено мест: {{ unmapped }}</a>{% endif %}
+</div>
+{{ map_data|json_script:"map-data" }}
+{% endblock %}
+{% block scripts %}{% include "tree/_map_scripts.html" %}<script src="{% static 'js/familymap.js' %}"></script>{% endblock %}
