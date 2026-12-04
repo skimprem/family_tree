@@ -7,7 +7,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from . import dates, geo
-from .models import (ROLE_CHOICES, Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo,
+from .archives import ARCHIVE_CHOICES
+from .models import (ROLE_CHOICES, Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo, Source,
                      Place, make_slug, validate_fuzzy_date)
 
 DATE_HELP = "Например: 1890, 05.1890, 12.05.1890, до 1917, 1890-1895. Приблизительная — отметьте «не точно»"
@@ -170,13 +171,14 @@ class PersonForm(PlacesMixin, forms.ModelForm):
     class Meta:
         model = Person
         formfield_callback = fuzzy_date_formfield
-        fields = ["last_name", "first_name", "middle_name", "maiden_name", "gender",
+        fields = ["last_name", "first_name", "middle_name", "maiden_name", "other_names", "gender",
                   "orig_lang", "orig_last_name", "orig_first_name", "orig_middle_name", "orig_maiden_name",
                   "birth_date", "death_date",
                   "occupation", "father", "mother", "child_order", "bio", "linked_person", "key"]
         field_classes = {"father": PersonChoiceField, "mother": PersonChoiceField,
                          "linked_person": PersonChoiceField}
-        widgets = {"bio": forms.Textarea(attrs={"rows": 8}), "gender": forms.RadioSelect}
+        widgets = {"bio": forms.Textarea(attrs={"rows": 8}), "gender": forms.RadioSelect,
+                   "other_names": forms.Textarea(attrs={"rows": 2})}
 
     def __init__(self, *args, family, user, **kwargs):
         super().__init__(*args, **kwargs)
@@ -291,6 +293,18 @@ class MultipleFileField(forms.FileField):
         if isinstance(data, (list, tuple)):
             return [single(d, initial) for d in data]
         return [single(data, initial)] if data else single(data, initial)
+
+
+class SourceForm(forms.ModelForm):
+    class Meta:
+        model = Source
+        fields = ["archive", "title", "url", "reference", "status", "note"]
+        widgets = {"note": forms.Textarea(attrs={"rows": 4}), "status": forms.RadioSelect}
+
+    def __init__(self, *args, person, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.instance.person, self.instance.family = person, person.family
+        self.fields["archive"] = forms.ChoiceField(label="Где найдено", choices=ARCHIVE_CHOICES, required=False)
 
 
 class LifeEventForm(PlacesMixin, forms.ModelForm):

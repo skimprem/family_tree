@@ -12,8 +12,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from . import dates, gedcom, geo, yamlio
-from .models import Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo, Place
+from . import archives, dates, gedcom, geo, yamlio
+from .models import Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo, Place, Source
 
 User = get_user_model()
 DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo-family.yaml"
@@ -1033,3 +1033,101 @@ class KinshipTreeModeTests(Base):
         self.assertContains(r, f'data-me-id="{self.person.pk}"')
         r = self.client.get(reverse("tree:kinship", args=["demo"]) + "?a=aleksey-1988&b=mariya-1928")
         self.assertContains(r, "kin=aleksey-1988,mariya-1928")
+
+
+class ArchiveSearchTests(Base):
+    def nikolay(self):
+        return Person.objects.get(family=self.family, key="nikolay-1925")
+
+    def test_name_variants(self):
+        p = Person(last_name="Сермягин", first_name="Тимофей", middle_name="Васильевич", birth_date="1905",
+                   other_names="Серемягин\nСеремягин Тимофей Васильевич\nСермягин\nСерёмягин Тимофей")
+        v = [(q.last, q.first, q.middle) for q in archives.name_variants(p)]
+        self.assertEqual(v, [("Сермягин", "Тимофей", "Васильевич"), ("Серемягин", "Тимофей", "Васильевич"),
+                             ("Серёмягин", "Тимофей", "")])  # повторы убраны, «Фамилия Имя» — без отчества
+        self.assertEqual(archives.name_variants(p)[0].year, 1905)
+        w = Person(last_name="Иванова", first_name="Анна", maiden_name="Петрова", orig_lang="uk",
+                   orig_last_name="Іванова", orig_first_name="Ганна", birth_date="ок. 1910")
+        qs = archives.name_variants(w)
+        self.assertEqual([q.last for q in qs], ["Иванова", "Петрова", "Іванова"])
+        self.assertEqual((qs[0].year, qs[0].year_from, qs[0].year_to), (None, 1908, 1912))
+
+    def test_links_use_name_and_year(self):
+        p = Person(last_name="Сермягин", first_name="Тимофей", middle_name="Васильевич", birth_date="1905",
+                   other_names="Серемягин")
+        q = archives.name_variants(p)[0]
+        self.assertIn("y=1905", archives.ARCHIVES["obd"].build(q))
+        self.assertIn("f=%D0%A1%D0%B5%D1%80%D0%BC%D1%8F%D0%B3%D0%B8%D0%BD", archives.ARCHIVES["obd"].build(q))
+        self.assertIn("q.birthLikeDate.from=1904", archives.ARCHIVES["familysearch"].build(q))
+        about = archives.name_variants(Person(last_name="А", first_name="Б", birth_date="ок. 1905"))[0]
+        self.assertNotIn("y=1905", archives.ARCHIVES["obd"].build(about))  # неточный год в ОБД не подставляем
+
+    def test_groups_by_years(self):
+        nik = self.nikolay()  # 1925–1998: война, репрессии, захоронения — сразу раскрыты; ПМВ — нет
+        self.assertTrue({"ww2", "repr", "graves"} <= archives.relevant_groups(nik))
+        self.assertNotIn("ww1", archives.relevant_groups(nik))
+        groups = archives.search_links(nik)
+        self.assertTrue(all(g["open"] for g in groups[:4]))
+        self.assertFalse(groups[-1]["open"])  # свёрнутые — в конце
+
+    def test_card_shows_search_only_for_deceased(self):
+        self.login(self.viewer)
+        r = self.client.get(self.nikolay().get_absolute_url())
+        self.assertContains(r, "Искать в архивах")
+        self.assertContains(r, "obd-memorial.ru/html/search.htm?f=")
+        self.assertContains(r, 'class="type-in"')  # для сайтов без запроса в адресе — что ввести
+        self.assertNotContains(r, "source/new")  # зритель находки не добавляет
+        r = self.client.get(self.person.get_absolute_url())  # живой
+        self.assertNotContains(r, "obd-memorial.ru")
+
+    def test_source_crud_and_event(self):
+        nik = self.nikolay()
+        url = reverse("tree:source_new", args=["demo", nik.key])
+        self.login(self.viewer)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.login(self.editor)
+        r = self.client.get(url + "?archive=obd")
+        self.assertContains(r, '<option value="obd" selected>')
+        r = self.client.post(url, {"archive": "obd", "title": "Донесение о потерях", "status": "sure",
+                                   "url": "https://obd-memorial.ru/html/info.htm?id=1", "reference": "ЦАМО, ф. 58"})
+        self.assertEqual(r.status_code, 302, r.content[:2000])
+        s = Source.objects.get(person=nik)
+        self.assertEqual((s.family, s.created_by, s.archive_name), (self.family, self.editor, "ОБД «Мемориал»"))
+        r = self.client.get(nik.get_absolute_url())
+        self.assertContains(r, "Донесение о потерях")
+        self.assertContains(r, f"?source={s.pk}")
+        r = self.client.get(reverse("tree:event_new", args=["demo", nik.key]) + f"?source={s.pk}")
+        self.assertContains(r, '<option value="military" selected>')
+        self.assertContains(r, "ЦАМО, ф. 58")
+        r = self.client.post(reverse("tree:source_edit", args=["demo", nik.key, s.pk]), {"delete": "1"})
+        self.assertFalse(Source.objects.filter(pk=s.pk).exists())
+
+    def test_other_names_in_form_and_search(self):
+        self.login(self.editor)
+        nik = self.nikolay()
+        r = self.client.get(reverse("tree:person_edit", args=["demo", nik.key]))
+        self.assertContains(r, 'name="other_names"')
+        nik.other_names = "Воронцев"
+        nik.save()
+        self.assertIn("воронцев", Person.objects.get(pk=nik.pk).search_text)
+
+    def test_yaml_roundtrip(self):
+        nik = self.nikolay()
+        nik.other_names = "Воронцев\nВоронцов Николай Федорович"
+        nik.save()
+        Source.objects.create(person=nik, title="Наградной лист", archive="podvig", status="sure",
+                              reference="ЦАМО, ф. 33")
+        Source.objects.create(person=nik, title="Однофамилец", archive="obd", status="no")
+        data = yamlio.parse_yaml(yamlio.dump_yaml(yamlio.export_data(self.family)))
+        item = next(p for p in data["people"] if p["key"] == nik.key)
+        self.assertEqual(item["other_names"], ["Воронцев", "Воронцов Николай Федорович"])
+        self.assertEqual([s["title"] for s in item["sources"]], ["Наградной лист", "Однофамилец"])
+        self.assertEqual(yamlio.import_data(data, family=self.family).summary(), "изменений нет")
+        item["sources"][1]["status"] = "maybe"
+        item["sources"].append({"title": "x", "archive": "nope", "status": "??"})
+        report = yamlio.import_data(data, family=self.family, dry_run=True)
+        self.assertTrue(any("archive" in e for e in report.errors) and any("status" in e for e in report.errors))
+        del item["sources"][2]
+        report = yamlio.import_data(data, family=self.family)
+        self.assertTrue(report.ok, report.errors)
+        self.assertEqual(list(nik.sources.order_by("pk").values_list("status", flat=True)), ["sure", "maybe"])

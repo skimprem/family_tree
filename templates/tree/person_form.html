@@ -12,6 +12,7 @@
       <p>{{ form.first_name.label_tag }}{{ form.first_name }}{{ form.first_name.errors }}</p>
       <p>{{ form.middle_name.label_tag }}{{ form.middle_name }}{{ form.middle_name.errors }}</p>
       <p>{{ form.maiden_name.label_tag }}{{ form.maiden_name }}<span class="helptext">{{ form.maiden_name.help_text }}</span>{{ form.maiden_name.errors }}</p>
+      <p class="full">{{ form.other_names.label_tag }}{{ form.other_names }}<span class="helptext">{{ form.other_names.help_text }}</span>{{ form.other_names.errors }}</p>
       <p class="full">{{ form.gender.label_tag }}{{ form.gender }}{{ form.gender.errors }}</p>
     </div></fieldset>
     <details class="orig-block"{% if form.instance.orig_lang or form.orig_lang.errors or form.orig_last_name.value %} open{% endif %}>

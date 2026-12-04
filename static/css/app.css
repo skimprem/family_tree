@@ -422,3 +422,22 @@ html .family-map.leaflet-container { font-size: .85rem; }
 .kin-panel .kin-panel-h { font-weight: 700; font-family: var(--font-head); margin-bottom: .3rem; }
 .kin-panel p { margin: .25rem 0; }
 .kin-panel .kin-term { font-weight: 700; color: var(--accent); }
+
+/* Архивы и находки */
+.source-list { list-style: none; padding: 0; margin: .8rem 0; display: grid; gap: .6rem; }
+.source-list li { padding: .5rem .7rem; border-left: 3px solid var(--border); }
+.source-list li.src-sure { border-left-color: var(--ok); }
+.source-list li.src-maybe { border-left-color: var(--focus); }
+.source-list li.src-no { opacity: .6; }
+.src-status { margin-right: .3rem; }
+.archive-search { margin-top: .8rem; }
+.archive-search > summary, .archive-group > summary { cursor: pointer; padding: .3rem 0; }
+.archive-group { margin: .4rem 0 .4rem .6rem; }
+.archive-group > summary { font-weight: 600; }
+.archive-list { list-style: none; padding: 0; margin: .3rem 0 .6rem; display: grid; gap: .5rem; }
+.archive-list li { display: flex; flex-wrap: wrap; gap: .3rem 1rem; align-items: center; justify-content: space-between;
+  padding: .35rem 0; border-bottom: 1px dashed var(--border); }
+.arch-name { flex: 1 1 280px; }
+.arch-links { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+code.type-in { cursor: copy; padding: .1rem .35rem; border-radius: 4px; background: var(--surface-2); }
+code.type-in.copied::after { content: " ✓"; color: var(--ok); }

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import (Activity, Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo, PhotoTag,
+from .models import (Activity, Comment, Family, Invitation, LifeEvent, Membership, Partnership, Person, Photo, PhotoTag, Source,
                      Place)
 
 
@@ -79,3 +79,10 @@ class PlaceAdmin(admin.ModelAdmin):
     list_display = ("name", "region", "orig_name", "orig_lang", "lat", "lon", "family", "key")
     list_filter = ("family", "orig_lang")
     search_fields = ("name", "orig_name", "region", "other_names", "key")
+
+
+@admin.register(Source)
+class SourceAdmin(admin.ModelAdmin):
+    list_display = ("title", "person", "archive", "status", "family")
+    list_filter = ("status", "archive", "family")
+    search_fields = ("title", "reference", "note", "person__last_name")

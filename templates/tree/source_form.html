@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{% if source %}{{ source.title }}{% else %}Новая находка{% endif %} · {{ person.full_name }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px">
+  <h1>{% if source %}Находка{% else %}Новая находка{% endif %}: <a href="{{ person.get_absolute_url }}">{{ person.full_name }}</a></h1>
+  <p class="muted small">Запись в архиве или базе, которая может относиться к этому человеку. Отметьте, насколько вы уверены:
+    «не он(а)» тоже полезно сохранить — чтобы не проверять ту же запись снова. Скан документа можно загрузить в
+    «Фото и документы» с типом «Документ».</p>
+  <form method="post">{% csrf_token %}
+    <div class="form-grid">{% include "_form.html" %}</div>
+    <div class="row"><button class="btn primary">Сохранить</button><a class="btn" href="{{ person.get_absolute_url }}#sources">Отмена</a><div class="spacer"></div>
+    {% if source %}<button class="btn danger" name="delete" value="1" data-confirm="Удалить находку?">Удалить</button>{% endif %}</div>
+  </form>
+</div>
+{% endblock %}

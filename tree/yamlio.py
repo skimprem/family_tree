@@ -22,6 +22,7 @@
         first_name: Иван
         middle_name: Петрович
         maiden_name:
+        other_names: [Серемягин] # как ещё записан в документах: фамилия или «Фамилия Имя Отчество»
         original:                # написание в оригинале (необязательно)
           lang: uk               # uk / be / pl / yi / de / ... (см. tree.models.LANGUAGES)
           last_name: Іванов
@@ -45,6 +46,13 @@
             end: 1945
             title: 3-й Белорусский фронт
             description: Текст в Markdown.
+        sources:                 # находки в архивах; нет ключа sources — находки человека не меняются
+          - title: Донесение о безвозвратных потерях
+            archive: obd         # ключ из tree.archives (obd, pamyat, memsearch, ...) или other
+            url: https://obd-memorial.ru/html/info.htm?id=12345
+            reference: ЦАМО, ф. 58, оп. 18001, д. 1234
+            status: sure         # sure — точно он(а) / maybe — возможно / no — не он(а)
+            note:
         bio: |
           Текст в Markdown.
     partnerships:
@@ -87,12 +95,15 @@ from django.core.files import File
 from django.db import transaction
 
 from . import dates, geo
+from .archives import ARCHIVES
 from .models import (LANGUAGES, ROLE_LEVEL, Family, LifeEvent, Membership, Partnership, Person, Photo, PhotoTag,
-                     Place, log, make_slug)
+                     Place, Source, log, make_slug)
 
 PERSON_TEXT = ["last_name", "first_name", "middle_name", "maiden_name", "occupation", "bio"]
 PERSON_KEYS = set(PERSON_TEXT) | {"key", "gender", "birth", "death", "living", "father", "mother", "child_order",
-                                  "avatar", "linked", "original", "events"}
+                                  "avatar", "linked", "original", "events", "other_names", "sources"}
+SOURCE_KEYS = {"archive", "title", "url", "reference", "status", "note"}
+SOURCE_STATUSES = {code for code, _ in Source.STATUS_CHOICES}
 LIFE_KEYS = {"kind", "title", "date", "end", "place", "description"}
 LIFE_KINDS = {code for code, _ in LifeEvent.KINDS}
 ORIG_KEYS = {"lang", "last_name", "first_name", "middle_name", "maiden_name"}
@@ -141,7 +152,7 @@ def _clean(d):
 # ---------------------------------------------------------------- выгрузка
 def export_data(family: Family, include_members=False) -> dict:
     people = family.people.select_related("father", "mother", "avatar", "linked_person__family", "birth_place",
-                                          "death_place", "burial_place").prefetch_related("events__place")
+                                          "death_place", "burial_place").prefetch_related("events__place", "sources")
     data = {
         "family": _clean({"slug": family.slug, "name": family.name, "description": family.description,
                           "root": family.root_person.key if family.root_person else ""}),
@@ -162,7 +173,7 @@ def export_data(family: Family, include_members=False) -> dict:
     for p in people.order_by("birth_sort", "pk"):
         data["people"].append(_clean({
             "key": p.key, "last_name": p.last_name, "first_name": p.first_name,
-            "middle_name": p.middle_name, "maiden_name": p.maiden_name,
+            "middle_name": p.middle_name, "maiden_name": p.maiden_name, "other_names": p.other_names_list,
             "original": {"lang": p.orig_lang, "last_name": p.orig_last_name, "first_name": p.orig_first_name,
                          "middle_name": p.orig_middle_name, "maiden_name": p.orig_maiden_name},
             "gender": p.gender if p.gender != "U" else "",
@@ -176,6 +187,9 @@ def export_data(family: Family, include_members=False) -> dict:
             "events": [_clean({"kind": e.kind, "title": e.title, "date": e.date, "end": e.end_date,
                                "place": _key(e.place), "description": e.description})
                        for e in p.events.all()],
+            "sources": [_clean({"title": s.title, "archive": s.archive, "url": s.url, "reference": s.reference,
+                                "status": s.status, "note": s.note})
+                        for s in sorted(p.sources.all(), key=lambda s: s.pk)],
             "bio": p.bio,
         }))
     for u in family.partnerships.select_related("person1", "person2", "start_place"):
@@ -245,7 +259,7 @@ class Report:
         getattr(self, bucket)[kind] = getattr(self, bucket).get(kind, 0) + 1
 
     def summary(self):
-        names = {"people": "люди", "events": "события жизни", "partnerships": "союзы", "photos": "фото", "members": "участники",
+        names = {"people": "люди", "events": "события жизни", "sources": "находки в архивах", "partnerships": "союзы", "photos": "фото", "members": "участники",
                  "places": "места",
                  "families": "семьи", "family": "описание семьи"}
         parts = []
@@ -312,6 +326,34 @@ def _life_events(value, path, report):
         out.append({"kind": kind, "title": _s(e.get("title")), "date": _s(e.get("date")),
                     "end_date": _s(e.get("end")), "place": _s(e.get("place")),
                     "description": _s(e.get("description"))})
+    return out
+
+
+def _sources(value, path, report):
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list):
+        report.errors.append(f"{path}: ожидается список находок")
+        return []
+    out = []
+    for i, e in enumerate(value):
+        p = f"{path}[{i}]"
+        if not isinstance(e, dict):
+            report.errors.append(f"{p}: ожидается словарь {{title, archive, url, reference, status, note}}")
+            continue
+        _unknown(e, SOURCE_KEYS, p, report)
+        item = {k: _s(e.get(k)) for k in SOURCE_KEYS}
+        item["status"] = item["status"] or "maybe"
+        if not item["title"]:
+            report.errors.append(f"{p}.title: не указано, что найдено")
+        if item["status"] not in SOURCE_STATUSES:
+            report.errors.append(f"{p}.status: «{item['status']}», допустимо: sure / maybe / no")
+        if item["archive"] and item["archive"] not in ARCHIVES and item["archive"] != "other":
+            report.errors.append(f"{p}.archive: «{item['archive']}» — неизвестный архив, допустимо: "
+                                 + ", ".join(sorted(ARCHIVES)) + ", other")
+        if item["url"] and not re.match(r"https?://", item["url"]):
+            report.errors.append(f"{p}.url: ссылка должна начинаться с http:// или https://")
+        out.append(item)
     return out
 
 
@@ -429,6 +471,14 @@ def validate(data, report: Report, family: Family | None):
         except (TypeError, ValueError):
             report.errors.append(f"{path}.child_order: должно быть число")
         item["events"] = _life_events(p["events"], f"{path}.events", report) if "events" in p else None
+        item["sources"] = _sources(p["sources"], f"{path}.sources", report) if "sources" in p else None
+        other = p.get("other_names") or []
+        if isinstance(other, str):
+            other = [other]
+        if not isinstance(other, list):
+            report.errors.append(f"{path}.other_names: ожидается список")
+            other = []
+        item["other_names"] = "\n".join(_s(x) for x in other if _s(x))
         if item["living"] and item["death"].get("date"):
             report.errors.append(f"{path}: living: true, но указана дата смерти")
         people.append(item)
@@ -698,7 +748,7 @@ def _apply(norm, report, user, family, files, prune):
             person = Person(family=family, key=item["key"], created_by=user)
         values = {f: item[f] for f in PERSON_TEXT}
         values.update({f"orig_{f}": item[f"orig_{f}"] for f in ORIG_KEYS})
-        values.update(gender=item["gender"], birth_date=item["birth"].get("date", ""),
+        values.update(other_names=item["other_names"], gender=item["gender"], birth_date=item["birth"].get("date", ""),
                       birth_place=place_of(item["birth"].get("place")), death_date=item["death"].get("date", ""),
                       death_place=place_of(item["death"].get("place")),
                       burial_place=place_of(item["death"].get("burial")),
@@ -724,6 +774,20 @@ def _apply(norm, report, user, family, files, prune):
                 LifeEvent.objects.create(family=family, person=person, kind=kind, title=title, date=date,
                                          end_date=end_date, place=place, description=description)
             report.count("updated" if current else "created", "events")
+
+    # 1в) находки в архивах — так же: список в файле заменяет прежний
+    for item in norm["people"]:
+        if item["sources"] is None:
+            continue
+        person = existing[item["key"]]
+        fields = ("title", "archive", "url", "reference", "status", "note")
+        wanted = [tuple(s[f] for f in fields) for s in item["sources"]]
+        current = [tuple(getattr(s, f) for f in fields) for s in person.sources.order_by("pk")] if person.pk else []
+        if wanted != current:
+            person.sources.all().delete()
+            for values in wanted:
+                Source.objects.create(family=family, person=person, created_by=user, **dict(zip(fields, values)))
+            report.count("updated" if current else "created", "sources")
 
     # 2) фото (до аватаров)
     photos = {p.key: p for p in family.photos.all()}

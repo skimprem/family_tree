@@ -8,10 +8,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from . import dates, kinship
+from . import archives, dates, kinship
 from .access import get_family
-from .forms import CommentForm, FamilyForm, LifeEventForm, PartnershipForm, PersonForm, PlaceForm
-from .models import Activity, Comment, Family, LifeEvent, Membership, Partnership, Person, Place, log, normalize
+from .forms import CommentForm, FamilyForm, LifeEventForm, PartnershipForm, PersonForm, PlaceForm, SourceForm
+from .models import (Activity, Comment, Family, LifeEvent, Membership, Partnership, Person, Place, Source, log,
+                     normalize)
 
 
 def home(request):
@@ -217,6 +218,9 @@ def person_detail(request, slug, key):
         "person": person, "partnerships": partnerships, "other_children": other_children,
         "siblings": person.siblings(), "photos": person.photos.all()[:24],
         "linked": linked, "backlinks": backlinks, "comments": comments, "comment_form": CommentForm(),
+        "sources": person.sources.all(),
+        # данные живых на чужие сайты не отправляем — поиск по архивам только для умерших
+        "archive_groups": [] if person.is_living else archives.search_links(person),
     })
 
 
@@ -322,8 +326,12 @@ def event_edit(request, slug, key, pk=None):
     family = get_family(request, slug, "edit")
     person = get_object_or_404(Person, family=family, key=key)
     event = get_object_or_404(LifeEvent, person=person, pk=pk) if pk else None
-    form = LifeEventForm(request.POST or None, instance=event, person=person,
-                         initial={"kind": request.GET.get("kind", "other")})
+    initial = {"kind": request.GET.get("kind", "other")}
+    source = person.sources.filter(pk=request.GET.get("source") or 0).first() if not event else None
+    if source:  # событие по находке в архиве: тип по разделу архива, ссылка на источник в подробностях
+        initial = {"kind": SOURCE_EVENT_KIND.get(source.archive, "other"), "title": source.title,
+                   "description": source_text(source)}
+    form = LifeEventForm(request.POST or None, instance=event, person=person, initial=initial)
     if request.method == "POST":
         if "delete" in request.POST and event:
             event.delete()
@@ -334,6 +342,40 @@ def event_edit(request, slug, key, pk=None):
             log(family, request.user, f"{'изменил(а)' if event else 'добавил(а)'} событие «{obj.label}» у", person)
             return redirect(person.get_absolute_url() + f"#event-{obj.pk}")
     return render(request, "tree/event_form.html", {"form": form, "person": person, "event": event})
+
+
+SOURCE_EVENT_KIND = {a.key: {"ww2": "military", "ww1": "military", "repr": "repression"}.get(a.group, "other")
+                     for a in archives.ARCHIVES.values()}
+SOURCE_EVENT_KIND.update(podvig="award")
+
+
+def source_text(source):
+    parts = [f"Источник: [{source.archive_name or source.title}]({source.url})" if source.url
+             else f"Источник: {source.archive_name or source.title}"]
+    if source.reference:
+        parts.append(f"Шифр: {source.reference}")
+    return "\n\n".join(parts + ([source.note] if source.note else []))
+
+
+def source_edit(request, slug, key, pk=None):
+    family = get_family(request, slug, "edit")
+    person = get_object_or_404(Person, family=family, key=key)
+    source = get_object_or_404(Source, person=person, pk=pk) if pk else None
+    initial = {k: request.GET[k] for k in ("archive", "url") if request.GET.get(k)} if not source else {}
+    form = SourceForm(request.POST or None, instance=source, person=person, initial=initial)
+    if request.method == "POST":
+        if "delete" in request.POST and source:
+            source.delete()
+            log(family, request.user, f"удалил(а) источник «{source.title}» у", person)
+            return redirect(person.get_absolute_url() + "#sources")
+        if form.is_valid():
+            obj = form.save(commit=False)
+            if not source:
+                obj.created_by = request.user
+            obj.save()
+            log(family, request.user, f"{'изменил(а)' if source else 'добавил(а)'} источник «{obj.title}» у", person)
+            return redirect(obj.get_absolute_url())
+    return render(request, "tree/source_form.html", {"form": form, "person": person, "source": source})
 
 
 RELATIONS = {

@@ -259,6 +259,10 @@ class Person(models.Model):
     middle_name = models.CharField("Отчество", max_length=100, blank=True)
     maiden_name = models.CharField("Фамилия при рождении", max_length=100, blank=True,
                                    help_text="Если менялась (например, девичья)")
+    other_names = models.TextField(
+        "Другие написания", blank=True,
+        help_text="Как ещё записан в документах — по одному в строке: «Серемягин» (только фамилия) "
+                  "или «Серемягин Тимофей Васильевич». Используется в поиске по архивам")
     orig_lang = models.CharField("Язык оригинала", max_length=5, choices=LANGUAGES, blank=True)
     orig_last_name = models.CharField("Фамилия в оригинале", max_length=100, blank=True)
     orig_first_name = models.CharField("Имя в оригинале", max_length=100, blank=True)
@@ -398,11 +402,15 @@ class Person(models.Model):
         self.search_text = self.build_search_text()
         super().save(*args, **kwargs)
 
+    @property
+    def other_names_list(self):
+        return [line.strip() for line in self.other_names.splitlines() if line.strip()]
+
     def build_search_text(self):
         places = [p for p in (self.birth_place, self.death_place, self.burial_place) if p]
         return normalize(" ".join(
             [self.last_name, self.first_name, self.middle_name, self.maiden_name, self.orig_last_name,
-             self.orig_first_name, self.orig_middle_name, self.orig_maiden_name, self.occupation]
+             self.orig_first_name, self.orig_middle_name, self.orig_maiden_name, self.other_names, self.occupation]
             + [p.search_text for p in places]))
 
     # --- родство ---
@@ -545,6 +553,48 @@ class LifeEvent(models.Model):
     def save(self, *args, **kwargs):
         d = dates.safe_parse(self.date) or dates.safe_parse(self.end_date)
         self.date_sort = d.sort_key if d else None
+        if self.person_id and not self.family_id:
+            self.family_id = self.person.family_id
+        super().save(*args, **kwargs)
+
+
+class Source(models.Model):
+    """Находка в архиве или базе: ссылка, архивный шифр и насколько уверены, что это тот самый человек."""
+    STATUS_CHOICES = [("sure", "Точно он(а)"), ("maybe", "Возможно"), ("no", "Не он(а)")]
+
+    family = models.ForeignKey(Family, on_delete=models.CASCADE, related_name="sources")
+    person = models.ForeignKey(Person, on_delete=models.CASCADE, related_name="sources")
+    archive = models.CharField("Где найдено", max_length=30, blank=True)
+    title = models.CharField("Что найдено", max_length=300,
+                             help_text="Например: донесение о безвозвратных потерях, наградной лист, следственное дело")
+    url = models.URLField("Ссылка", max_length=1000, blank=True)
+    reference = models.CharField("Архивный шифр", max_length=300, blank=True,
+                                 help_text="Например: ЦАМО, ф. 58, оп. 18001, д. 1234")
+    status = models.CharField("Это он(а)?", max_length=5, choices=STATUS_CHOICES, default="maybe")
+    note = models.TextField("Заметка", blank=True, help_text="Что написано в записи, чем отличается, что проверить")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "источник"
+        verbose_name_plural = "источники"
+        ordering = [models.Case(models.When(status="sure", then=0), models.When(status="maybe", then=1),
+                                default=2), "pk"]
+
+    def __str__(self):
+        return self.title
+
+    @property
+    def archive_name(self):
+        from .archives import ARCHIVES
+        a = ARCHIVES.get(self.archive)
+        return a.name if a else ""
+
+    def get_absolute_url(self):
+        return self.person.get_absolute_url() + f"#source-{self.pk}"
+
+    def save(self, *args, **kwargs):
         if self.person_id and not self.family_id:
             self.family_id = self.person.family_id
         super().save(*args, **kwargs)

@@ -1,6 +1,6 @@
-{% extends "base.html" %}{% load family_tags %}
+{% extends "base.html" %}{% load family_tags static %}
 {% block head %}{% if route %}{% include "tree/_map_head.html" %}{% endif %}{% endblock %}
-{% block scripts %}{% if route %}{% include "tree/_map_scripts.html" %}{% endif %}{% endblock %}
+{% block scripts %}{% if route %}{% include "tree/_map_scripts.html" %}{% endif %}<script src="{% static 'js/copy.js' %}"></script>{% endblock %}
 {% block title %}{{ person.full_name }} · {{ family.name }}{% endblock %}
 {% block content %}
 <div class="card">
@@ -97,6 +97,41 @@
     {% for code, label in event_kinds %}<a href="{% url 'tree:event_new' family.slug person.key %}?kind={{ code }}">{{ label|lower }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 </div>
 {% if route %}{{ route|json_script:"life-route" }}{% endif %}
+
+<div class="card sources" id="sources" style="margin-top:1rem">
+  <div class="row"><h2 style="margin:0">Архивы и находки</h2><div class="spacer"></div>
+    {% if can_edit %}<a class="btn small" href="{% url 'tree:source_new' family.slug person.key %}">＋ находка</a>{% endif %}</div>
+  {% if sources %}<ul class="source-list">{% for s in sources %}
+    <li id="source-{{ s.pk }}" class="src-{{ s.status }}">
+      <span class="pill src-status">{{ s.get_status_display }}</span>
+      <b>{% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>{% else %}{{ s.title }}{% endif %}</b>
+      {% if s.archive_name %}<span class="muted small">· {{ s.archive_name }}</span>{% endif %}
+      {% if s.reference %}<div class="small">Шифр: {{ s.reference }}</div>{% endif %}
+      {% if s.note %}<div class="small bio">{{ s.note|markdown }}</div>{% endif %}
+      {% if can_edit %}<div class="small"><a href="{% url 'tree:source_edit' family.slug person.key s.pk %}">изменить</a>
+        {% if s.status == "sure" %} · <a href="{% url 'tree:event_new' family.slug person.key %}?source={{ s.pk }}">＋ событие в жизненный путь</a>{% endif %}</div>{% endif %}
+    </li>{% endfor %}</ul>
+  {% elif not archive_groups %}<p class="muted">Пока нет.</p>{% endif %}
+  {% if archive_groups %}
+  <details class="archive-search"{% if not sources %} open{% endif %}>
+    <summary><b>Искать в архивах</b> <span class="muted small">— ссылки откроют поиск с подставленными ФИО{% if person.birth %} и годом{% endif %}</span></summary>
+    <p class="small muted">Поиск идёт на сайте архива, в вашем браузере — сайт древа туда ничего не отправляет.
+      Архивы ищут по точному написанию: варианты фамилии из документов добавьте в карточку в «Другие написания».
+      Нашли запись — сохраните её кнопкой «＋», даже если это не он(а).</p>
+    {% for g in archive_groups %}
+    <details class="archive-group"{% if g.open %} open{% endif %}><summary>{{ g.title }}</summary>
+      <ul class="archive-list">{% for it in g.items %}
+        <li><div class="arch-name"><b>{{ it.archive.name }}</b> <span class="muted small">{{ it.archive.about }}</span></div>
+          <div class="arch-links">
+            {% for l in it.links %}<a class="btn small" href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.label }}</a>{% endfor %}
+            {% if it.type_in %}<a class="btn small" href="{{ it.archive.page }}" target="_blank" rel="noopener noreferrer">Открыть поиск</a>
+              <span class="small muted">введите:</span>{% for t in it.type_in %} <code class="type-in" title="Нажмите, чтобы скопировать">{{ t }}</code>{% endfor %}{% endif %}
+            {% if can_edit %}<a class="btn small" href="{% url 'tree:source_new' family.slug person.key %}?archive={{ it.archive.key }}" title="Сохранить найденную запись">＋</a>{% endif %}
+          </div></li>{% endfor %}
+      </ul>
+    </details>{% endfor %}
+  </details>{% endif %}
+</div>
 
 <div class="card" style="margin-top:1rem">
   <div class="row"><h2 style="margin:0">Фото и документы</h2><div class="spacer"></div>
