@@ -361,7 +361,8 @@
     panel.innerHTML = `<div class="card"><button class="close" title="Скрыть">×</button>
       <div class="row" style="flex-wrap:nowrap">${p.img ? `<img class="avatar" src="${esc(p.img)}" alt="" style="width:56px;height:56px">` : `<span class="avatar ${gcls(p)}" style="width:56px;height:56px;font-size:1.4rem">${esc((p.name || p.surname || "?").charAt(0))}</span>`}
       <div><b>${esc(p.full)}</b>${p.ofull ? `<div class="small">${esc(p.ofull)}</div>` : ""}<div class="muted small">${esc(p.years)}</div></div></div>
-      <div class="row" style="margin-top:.6rem"><a class="btn small primary" href="${esc(p.url)}">Открыть профиль</a></div>${add}</div>`;
+      <div class="row" style="margin-top:.6rem"><a class="btn small primary" href="${esc(p.url)}">Открыть профиль</a>
+      <a class="btn small" href="${wrap.dataset.kinUrl}?${wrap.dataset.me && wrap.dataset.me !== p.key ? `a=${encodeURIComponent(wrap.dataset.me)}&b=` : "a="}${encodeURIComponent(p.key)}" title="Кем приходится — вам или другому человеку">Родство</a></div>${add}</div>`;
     panel.hidden = false;
     panel.querySelector(".close").onclick = () => { panel.hidden = true; };
   }

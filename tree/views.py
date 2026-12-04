@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
-from . import dates
+from . import dates, kinship
 from .access import get_family
 from .forms import CommentForm, FamilyForm, LifeEventForm, PartnershipForm, PersonForm, PlaceForm
 from .models import Activity, Comment, Family, LifeEvent, Membership, Partnership, Person, Place, log, normalize
@@ -204,15 +204,72 @@ def person_detail(request, slug, key):
     comments = [c for c in person.comments.select_related("author") if c.visible_to(request.user, family)]
     claimed_by = Membership.objects.filter(family=family, person=person).select_related("user").first()
     timeline = life_timeline(person, partnerships)
+    me = Membership.objects.filter(family=family, user=request.user).select_related("person").first()
+    kin_to_me = None
+    if me and me.person and me.person.pk != person.pk:
+        kin = kinship_between(family, me.person, person)
+        kin_to_me = kin["spouse"] or (kin["lines"][0]["term"] if kin["lines"] else "")
     route = [{"lat": t["place"].lat, "lon": t["place"].lon, "name": t["place"].display, "label": t["label"],
               "when": t["when"], "url": t["place"].get_absolute_url()}
              for t in timeline if t["place"] and t["place"].has_coords]
     return render(request, "tree/person.html", {
-        "timeline": timeline, "route": route, "claimed_by": claimed_by, "event_kinds": LifeEvent.KINDS[:7],
+        "timeline": timeline, "route": route, "claimed_by": claimed_by, "kin_to_me": kin_to_me, "event_kinds": LifeEvent.KINDS[:7],
         "person": person, "partnerships": partnerships, "other_children": other_children,
         "siblings": person.siblings(), "photos": person.photos.all()[:24],
         "linked": linked, "backlinks": backlinks, "comments": comments, "comment_form": CommentForm(),
     })
+
+
+def kinship_between(family, a, b, graph=None):
+    """Кем b приходится a: супруг(а) и линии кровного родства (с людьми цепочки и общими предками)."""
+    spouse = ""
+    for u in a.partnerships():
+        if u.other(a).pk == b.pk:
+            word = {"M": "муж", "F": "жена"}.get(b.gender, "супруг(а)")
+            back = {"M": "муж", "F": "жена"}.get(a.gender, "супруг(а)")
+            pre = ({"M": "бывший ", "F": "бывшая "}, "бывший(ая) ") if u.divorced else ({}, "")
+            spouse = (pre[0].get(b.gender, pre[1]) if u.divorced else "") + word
+            spouse_back = (pre[0].get(a.gender, pre[1]) if u.divorced else "") + back
+            break
+    graph = graph or kinship.family_graph(family)
+    lines = kinship.relations(graph, a.pk, b.pk)
+    if lines:
+        ids = {i for r in lines for i in r["path"] + r["ancestors"]}
+        people = family.people.select_related("avatar").in_bulk(ids)
+        for r in lines:
+            r["steps"] = [{"person": people[pid], "label": kinship.step_label(graph, prev, pid) if prev else ""}
+                          for prev, pid in zip([None] + r["path"][:-1], r["path"])]
+            r["common"] = [people[pid] for pid in r["ancestors"]]
+            # по родству старше, а по годам моложе (или наоборот) — тут чаще всего и путаются
+            ya, yb = (a.birth.year if a.birth else None), (b.birth.year if b.birth else None)
+            r["age_note"] = ""
+            if ya and yb and r["a"] != r["b"]:
+                diff = yb - ya   # > 0 — b моложе
+                if r["a"] > r["b"] and diff > 0:
+                    r["age_note"] = f"По годам моложе на {diff} {_years(diff)}, но по родству — из старшего поколения."
+                elif r["a"] < r["b"] and diff < 0:
+                    r["age_note"] = f"По годам старше на {-diff} {_years(-diff)}, но по родству — из младшего поколения."
+    return {"spouse": spouse, "spouse_back": spouse_back if spouse else "", "lines": lines}
+
+
+def _years(n):
+    if n % 10 == 1 and n % 100 != 11:
+        return "год"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "года"
+    return "лет"
+
+
+def kinship_view(request, slug):
+    """Кем приходятся друг другу два человека: ?a=key&b=key (по умолчанию a — «Это я»)."""
+    family = get_family(request, slug)
+    me = Membership.objects.filter(family=family, user=request.user).select_related("person").first()
+    a_key = request.GET.get("a") or (me.person.key if me and me.person else "")
+    b_key = request.GET.get("b", "")
+    found = {p.key: p for p in family.people.select_related("avatar").filter(key__in=[a_key, b_key])}
+    a, b = found.get(a_key), found.get(b_key)
+    kin = kinship_between(family, a, b) if a and b and a.pk != b.pk else None
+    return render(request, "tree/kinship.html", {"a": a, "b": b, "kin": kin, "same": a and b and a.pk == b.pk})
 
 
 def life_timeline(person, partnerships):

@@ -34,7 +34,7 @@
 <div class="tree-wrap" id="tree"
      data-src="{% url 'tree:tree_json' family.slug %}"
      data-focus="{{ focus.pk|default:'' }}" data-view="{{ view }}"
-     data-new-url="{% url 'tree:person_new' family.slug %}">
+     data-new-url="{% url 'tree:person_new' family.slug %}" data-kin-url="{% url 'tree:kinship' family.slug %}" data-me="{{ my_person.key|default:'' }}">
   {% if not focus %}
   <div class="tree-empty"><p class="muted">В древе пока никого нет.</p>
     {% if can_edit %}<a class="btn primary" href="{% url 'tree:person_new' family.slug %}">Добавить первого человека</a>{% endif %}</div>

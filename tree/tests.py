@@ -854,3 +854,66 @@ class SiblingWithoutParentsTests(Base):
         self.add_sibling(self.person, father=sergey.pk, mother=self.person.mother_id)
         self.assertEqual(Person.objects.count(), n + 1)
         self.assertIn(self.person, Person.objects.get(first_name="Пётр").siblings())
+
+
+class KinshipTests(Base):
+    def kin(self, a, b):
+        from .kinship import family_graph, relations
+        g = family_graph(self.family)
+        pa, pb = (Person.objects.get(family=self.family, key=k) for k in (a, b))
+        return relations(g, pa.pk, pb.pk)
+
+    def test_terms(self):
+        from .kinship import term
+        cases = {(0, 1, "F"): "дочь", (0, 3, "M"): "правнук", (3, 0, "F"): "прабабушка",
+                 (2, 1, "F"): "тётя", (3, 1, "M"): "двоюродный дедушка", (1, 3, "F"): "внучатая племянница",
+                 (2, 2, "M"): "двоюродный брат", (3, 3, "F"): "троюродная сестра", (3, 2, "M"): "двоюродный дядя",
+                 (2, 3, "F"): "двоюродная племянница", (4, 2, "M"): "троюродный дедушка",
+                 (2, 4, "M"): "троюродный внук", (1, 1, "U"): "брат или сестра"}
+        for (a, b, g), want in cases.items():
+            self.assertEqual(term(a, b, g)[0], want, (a, b, g))
+        self.assertEqual(term(1, 3, "M")[1], ["двоюродный внук"])
+        self.assertEqual(term(1, 1, "M", "father")[0], "единокровный брат")
+        self.assertEqual(term(1, 1, "F", "mother")[0], "единоутробная сестра")
+        self.assertEqual(term(1, 1, "F", "full")[0], "родная сестра")
+
+    def test_demo_family(self):
+        # Алексей — внук Николая; Мария — сестра Николая
+        r = self.kin("aleksey-1988", "mariya-1928")[0]
+        self.assertEqual((r["a"], r["b"], r["term"], r["back"]), (3, 1, "двоюродная бабушка", "внучатый племянник"))
+        self.assertEqual(len(r["ancestors"]), 2)                  # Фёдор и Прасковья — одна линия
+        self.assertEqual(len(r["path"]), 5)                       # Алексей, Сергей, Николай, Фёдор, Мария
+        self.assertEqual(self.kin("aleksey-1988", "anna-1991")[0]["term"], "родная сестра")
+        self.assertEqual(self.kin("aleksey-1988", "dmitriy-1980")[0]["term"], "единокровный брат")
+        self.assertEqual(self.kin("sofya-2019", "fedor-1898")[0]["term"], "прапрадедушка")
+        self.assertEqual(self.kin("aleksey-1988", "elena-1990"), [])   # жена — не кровная родня
+
+    def test_page_and_person_card(self):
+        self.login(self.viewer)
+        url = reverse("tree:kinship", args=["demo"])
+        r = self.client.get(url + "?a=aleksey-1988&b=mariya-1928")
+        self.assertContains(r, "двоюродная бабушка")
+        self.assertContains(r, "внучатый племянник")
+        self.assertContains(r, "двоюродный внук")                 # другое название
+        r = self.client.get(url + "?a=aleksey-1988&b=elena-1990")
+        self.assertContains(r, "жена")
+        self.assertContains(r, url)                               # пустая страница без ошибок
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(url + "?a=nope&b=aleksey-1988").status_code, 200)
+        # «Это я» → на карточке «кем приходится вам»
+        Membership.objects.filter(user=self.viewer).update(person=self.person)
+        r = self.client.get(Person.objects.get(key="mariya-1928").get_absolute_url())
+        self.assertContains(r, "Кем приходится вам: <b>двоюродная бабушка</b>")
+        r = self.client.get(Person.objects.get(key="irina-1957").get_absolute_url())
+        self.assertContains(r, "Кровного родства с вами в древе не найдено")
+        self.login(self.stranger)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_age_note(self):
+        dad = Person.objects.get(key="sergey-1955")
+        uncle = Person.objects.create(family=self.family, first_name="Младший", gender="M", birth_date="1990",
+                                      father=dad.father, mother=dad.mother)
+        self.login(self.viewer)
+        r = self.client.get(reverse("tree:kinship", args=["demo"]) + f"?a=aleksey-1988&b={uncle.key}")
+        self.assertContains(r, "дядя")
+        self.assertContains(r, "моложе на 2 года, но по родству — из старшего поколения")

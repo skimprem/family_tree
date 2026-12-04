@@ -394,3 +394,21 @@ html .family-map.leaflet-container { font-size: .85rem; }
 .pdf-pop label { display: flex; gap: .45rem; align-items: flex-start; font-weight: normal; margin: 0; font-size: .9rem; }
 .pdf-pop label input { width: auto; margin-top: .2rem; }
 @media (max-width: 720px) { .pdf-pop { position: fixed; left: .6rem; right: .6rem; top: auto; bottom: .6rem; width: auto; } }
+
+/* ---- родство ---- */
+.kin-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; }
+.kin-form .kin-pick { flex: 1 1 240px; }
+.kin-form .search-box input { width: 100%; }
+.kin-form .kin-swap { margin-bottom: .1rem; }
+.kin-pair { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin: .3rem 0 .8rem; }
+.kin-pair .chip { margin: 0; }
+.kin-term { font-size: 1.25rem; font-weight: 700; color: var(--accent); }
+.kin-alias { margin: -.1rem 0 .5rem; }
+.kin-also { margin-top: 1.6rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+.kin-chain { list-style: none; padding: 0; margin: .3rem 0 .6rem; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; }
+.kin-chain li { display: flex; align-items: center; gap: .3rem; }
+.kin-chain .chip { margin: 0; }
+.kin-step { font-size: .8rem; color: var(--muted); white-space: nowrap; }
+.kin-step::before { content: "→ "; }
+.kin-me { margin: .2rem 0 .3rem; }
+.kin-me b { color: var(--accent); }

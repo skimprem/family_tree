@@ -1,0 +1,53 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Родство · {{ family.name }}{% endblock %}
+{% block content %}
+<div class="card">
+  <h1>Кем приходятся друг другу</h1>
+  <form method="get" class="kin-form" data-search="{% url 'tree:people' family.slug %}">
+    <div class="kin-pick">
+      <label for="kin-a-text">Первый человек</label>
+      <div class="search-box"><input type="search" id="kin-a-text" value="{{ a.full_name|default:'' }}" placeholder="Начните вводить имя…" autocomplete="off"><div class="search-results" hidden></div></div>
+      <input type="hidden" name="a" value="{{ a.key|default:'' }}">
+    </div>
+    <a class="btn icon kin-swap" href="?a={{ b.key|default:'' }}&amp;b={{ a.key|default:'' }}" title="Поменять местами">⇄</a>
+    <div class="kin-pick">
+      <label for="kin-b-text">Второй человек</label>
+      <div class="search-box"><input type="search" id="kin-b-text" value="{{ b.full_name|default:'' }}" placeholder="Начните вводить имя…" autocomplete="off"><div class="search-results" hidden></div></div>
+      <input type="hidden" name="b" value="{{ b.key|default:'' }}">
+    </div>
+    <button class="btn primary">Показать</button>
+  </form>
+  {% if not a or not b %}<p class="muted">Выберите двух человек из древа — покажем, кем они приходятся друг другу и через кого связаны.
+    {% if not my_person %}Если отметите себя кнопкой «Это я» на своей карточке, первым будете вы, а на каждой карточке появится «кем приходится вам».{% endif %}</p>{% endif %}
+</div>
+
+{% if same %}<div class="card"><p>Это один и тот же человек.</p></div>{% endif %}
+
+{% if kin %}
+<div class="card kin-result">
+  {% if kin.spouse %}
+  <div class="kin-pair">{% include "tree/_person_chip.html" with p=b %}<span class="kin-term">{{ kin.spouse }}</span><span class="muted">для</span>{% include "tree/_person_chip.html" with p=a %}</div>
+  {% endif %}
+  {% for r in kin.lines %}
+  {% if not forloop.first %}<h2 class="kin-also">{% if forloop.counter == 2 %}Связаны ещё и так{% endif %}</h2>{% endif %}
+  <div class="kin-pair">{% include "tree/_person_chip.html" with p=b %}<span class="kin-term">{{ r.term }}</span><span class="muted">для</span>{% include "tree/_person_chip.html" with p=a %}</div>
+  {% if r.aliases %}<p class="small muted kin-alias">Иначе говорят: {{ r.aliases|join:", " }}.</p>{% endif %}
+  <div class="kin-pair">{% include "tree/_person_chip.html" with p=a %}<span class="kin-term">{{ r.back }}</span><span class="muted">для</span>{% include "tree/_person_chip.html" with p=b %}</div>
+  {% if r.back_aliases %}<p class="small muted kin-alias">Иначе говорят: {{ r.back_aliases|join:", " }}.</p>{% endif %}
+  {% if r.age_note %}<p class="small">{{ b.short_name }}: {{ r.age_note|lower }}</p>{% endif %}
+  <h3>Как связаны</h3>
+  <ol class="kin-chain">{% for s in r.steps %}<li>{% if s.label %}<span class="kin-step">{{ s.label }}</span>{% endif %}{% include "tree/_person_chip.html" with p=s.person %}</li>{% endfor %}</ol>
+  {% if r.a and r.b %}<p class="small muted">Общи{% if r.common|length > 1 %}е предки{% else %}й предок{% endif %}:
+    {% for c in r.common %}<a href="{{ c.get_absolute_url }}">{{ c.full_name|default:"без имени" }}</a>{% if not forloop.last %} и {% endif %}{% endfor %}.
+    Поколений от {% if r.common|length > 1 %}них{% else %}него{% endif %}: {{ r.a }} и {{ r.b }}.</p>{% endif %}
+  {% endfor %}
+  {% if not kin.spouse and not kin.lines %}
+  <p>Кровного родства в древе не найдено: у них нет общих предков среди записанных людей.</p>
+  <p class="small muted">Родство через браки (тёща, деверь, золовка…) появится позже. Если общие предки есть, но не внесены, —
+    добавьте их, и родство посчитается само.</p>
+  {% endif %}
+  <p class="small"><a href="{% url 'tree:tree' family.slug %}?focus={{ b.key }}">Показать в древе</a></p>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{% static 'js/kinship.js' %}"></script>{% endblock %}

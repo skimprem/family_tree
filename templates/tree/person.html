@@ -11,6 +11,8 @@
       <h1>{{ person.full_name }}</h1>
       {% if person.orig_full_name %}<div class="orig-name" lang="{{ person.orig_lang }}">{{ person.orig_full_name }} <span class="pill" title="{{ person.get_orig_lang_display }}">{{ person.orig_lang_short }}</span></div>{% endif %}
       <div class="muted">{{ person.lifespan }}{% if person.age is not None %} · {% if person.is_living %}{{ person.age }} лет{% else %}прожил{% if person.gender == "F" %}а{% endif %} {{ person.age }} лет{% endif %}{% endif %}{% if person.occupation %} · {{ person.occupation }}{% endif %}</div>
+      {% if kin_to_me %}<div class="kin-me">Кем приходится вам: <b>{{ kin_to_me }}</b> · <a class="small" href="{% url 'tree:kinship' family.slug %}?a={{ my_person.key }}&amp;b={{ person.key }}">как связаны</a></div>
+      {% elif my_person and my_person != person %}<div class="kin-me small muted">Кровного родства с вами в древе не найдено · <a href="{% url 'tree:kinship' family.slug %}?a={{ my_person.key }}&amp;b={{ person.key }}">подробнее</a></div>{% endif %}
       <dl class="facts">
         {% if person.birth_date or person.birth_place %}<dt>Рождение</dt><dd>{{ person.birth.display|default:person.birth_date }}{% if person.birth_place %}{% if person.birth_date %}, {% endif %}{{ person.birth_place|place_link }}{% endif %}</dd>{% endif %}
         {% if person.death_date or person.death_place %}<dt>Смерть</dt><dd>{{ person.death.display|default:person.death_date }}{% if person.death_place %}{% if person.death_date %}, {% endif %}{{ person.death_place|place_link }}{% endif %}</dd>{% endif %}
@@ -19,6 +21,7 @@
       <div class="row">
         <a class="btn primary" href="{% url 'tree:tree' family.slug %}?focus={{ person.key }}">Показать в древе</a>
         <a class="btn" href="{% url 'tree:map' family.slug %}?line=anc&amp;person={{ person.key }}&amp;paths=1" title="Где жили предки">Предки на карте</a>
+        <a class="btn" href="{% url 'tree:kinship' family.slug %}?{% if my_person and my_person != person %}a={{ my_person.key }}&amp;b={{ person.key }}{% else %}a={{ person.key }}{% endif %}" title="Кем приходятся друг другу двое из древа">Родство</a>
         {% if can_edit %}<a class="btn" href="{% url 'tree:person_edit' family.slug person.key %}">Редактировать</a>
         <a class="btn" href="{% url 'tree:photo_upload' family.slug %}?person={{ person.key }}">＋ Фото</a>{% endif %}
         {% if my_person == person %}
