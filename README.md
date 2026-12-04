@@ -227,7 +227,7 @@ sudo rsync -a --ignore-existing /var/backups/family-tree/media/2026-12-03_0330-d
 ## Переменные окружения
 
 `DJANGO_SECRET_KEY` (обязателен при `DJANGO_DEBUG=0`), `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS`,
-`DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_COOKIES`, `DATABASE_URL` (без неё — SQLite),
+`DJANGO_CSRF_TRUSTED_ORIGINS`, `DJANGO_SECURE_COOKIES` (заодно включает HSTS на год; срок — `DJANGO_HSTS_SECONDS`, 0 — выключить), `DATABASE_URL` (без неё — SQLite),
 `FAMILY_VAR_DIR`, `DJANGO_STATIC_ROOT`, `MAX_PHOTO_UPLOAD_MB` (40), `MAX_IMPORT_UPLOAD_MB` (300),
 `MAP_TILES_URL`, `MAP_TILES_ATTRIBUTION`, `MAP_TILES_MAX_ZOOM`, `MAP_GEOCODER_URL` (подложка карты и поиск
 координат; пустой `MAP_GEOCODER_URL` убирает кнопку «Найти»),
