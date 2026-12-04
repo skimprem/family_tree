@@ -28,10 +28,10 @@
     <fieldset><legend>Жизнь</legend><div class="form-grid">
       <p>{{ form.birth_date.label_tag }}{{ form.birth_date }}<span class="helptext">{{ form.birth_date.help_text }}</span>{{ form.birth_date.errors }}</p>
       <p>{{ form.birth_place.label_tag }}{{ form.birth_place }}{{ form.birth_place.errors }}</p>
-      <p class="full check">{{ form.is_living }} <label for="{{ form.is_living.id_for_label }}" style="display:inline">{{ form.is_living.label }}</label>{{ form.is_living.errors }}</p>
-      <p>{{ form.death_date.label_tag }}{{ form.death_date }}{{ form.death_date.errors }}</p>
-      <p>{{ form.death_place.label_tag }}{{ form.death_place }}{{ form.death_place.errors }}</p>
-      <p>{{ form.burial_place.label_tag }}{{ form.burial_place }}{{ form.burial_place.errors }}</p>
+      <p class="full check">{{ form.is_deceased }} <label for="{{ form.is_deceased.id_for_label }}" style="display:inline">{{ form.is_deceased.label }}</label>{{ form.is_deceased.errors }}</p>
+      <p data-death>{{ form.death_date.label_tag }}{{ form.death_date }}{{ form.death_date.errors }}</p>
+      <p data-death>{{ form.death_place.label_tag }}{{ form.death_place }}{{ form.death_place.errors }}</p>
+      <p data-death>{{ form.burial_place.label_tag }}{{ form.burial_place }}{{ form.burial_place.errors }}</p>
       <p>{{ form.occupation.label_tag }}{{ form.occupation }}{{ form.occupation.errors }}</p>
       <p class="full helptext">Место выбирается из <a href="{% url 'tree:places' family.slug %}" target="_blank">справочника мест</a>;
         новое название добавится туда само. Название в оригинале и прежние названия задаются на странице места.</p>
@@ -57,4 +57,4 @@
   {% if person %}<form method="post" action="{% url 'tree:person_delete' family.slug person.key %}" data-confirm="Удалить {{ person.full_name }} из древа? Связи с родственниками будут разорваны." style="margin-top:1rem">{% csrf_token %}<button class="btn danger small">Удалить человека</button></form>{% endif %}
 </div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/letters.js' %}"></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/letters.js' %}"></script><script src="{% static 'js/person_form.js' %}"></script>{% endblock %}

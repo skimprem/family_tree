@@ -163,13 +163,16 @@ class PersonForm(PlacesMixin, forms.ModelForm):
     birth_place = PlaceField("Место рождения")
     death_place = PlaceField("Место смерти")
     burial_place = PlaceField("Место захоронения")
+    # В модели — is_living; в форме отмечают обратное: «Умер(ла)» открывает поля о смерти
+    is_deceased = forms.BooleanField(label="Умер(ла)", required=False)
+    death_fields = ("death_date", "death_place", "burial_place")
 
     class Meta:
         model = Person
         formfield_callback = fuzzy_date_formfield
         fields = ["last_name", "first_name", "middle_name", "maiden_name", "gender",
                   "orig_lang", "orig_last_name", "orig_first_name", "orig_middle_name", "orig_maiden_name",
-                  "birth_date", "is_living", "death_date",
+                  "birth_date", "death_date",
                   "occupation", "father", "mother", "child_order", "bio", "linked_person", "key"]
         field_classes = {"father": PersonChoiceField, "mother": PersonChoiceField,
                          "linked_person": PersonChoiceField}
@@ -179,6 +182,7 @@ class PersonForm(PlacesMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.instance.family = family
         self.init_places(family)
+        self.fields["is_deceased"].initial = not self.instance.is_living
         people = family.people.exclude(pk=self.instance.pk) if self.instance.pk else family.people.all()
         self.fields["father"].queryset = people.exclude(gender="F")
         self.fields["mother"].queryset = people.exclude(gender="M")
@@ -213,6 +217,11 @@ class PersonForm(PlacesMixin, forms.ModelForm):
         if not any(data.get(f) for f in ("last_name", "first_name", "maiden_name", "orig_last_name",
                                          "orig_first_name")):
             raise forms.ValidationError("Укажите хотя бы имя или фамилию")
+        deceased = data.get("is_deceased", False)
+        self.instance.is_living = not deceased
+        if not deceased:  # живой — сведения о смерти не сохраняем (без JS поля могли прийти заполненными)
+            for f in self.death_fields:
+                data[f] = None if f.endswith("place") else ""
         if any(data.get(f) for f in ("orig_last_name", "orig_first_name", "orig_middle_name", "orig_maiden_name")) \
                 and not data.get("orig_lang"):
             self.add_error("orig_lang", "Укажите язык оригинального написания")

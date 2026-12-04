@@ -116,6 +116,7 @@ input[type=checkbox] { width: 1.05em; height: 1.05em; vertical-align: -2px; acce
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 1rem; }
 .form-grid .full { grid-column: 1 / -1; }
 .check label { display: inline; font-weight: normal; }
+[data-death].off { opacity: .45; }
 ul.radio, #id_gender { list-style: none; padding: 0; margin: 0; display: flex; gap: 1rem; }
 #id_gender label { font-weight: normal; display: inline-flex; gap: .3rem; align-items: center; }
 fieldset { border: 1px solid var(--border); border-radius: 8px; padding: .8rem 1rem .2rem; margin: 0 0 1rem; }

@@ -95,7 +95,7 @@ class PermissionTests(Base):
         self.login(self.editor)
         r = self.client.post(reverse("tree:person_new", args=["demo"]) + f"?rel=child&of={self.person.key}",
                              {"first_name": "Пётр", "last_name": "Воронцов", "gender": "M", "child_order": 0,
-                              "father": self.person.pk, "is_living": "on"})
+                              "father": self.person.pk})
         self.assertEqual(r.status_code, 302, r.content[:2000])
         kid = Person.objects.get(family=self.family, first_name="Пётр")
         self.assertEqual(kid.father, self.person)
@@ -387,8 +387,28 @@ class PlaceAndOriginalNameTests(Base):
         p = Person.objects.get(family=self.family, key="nikolay-1925")
         data = {"first_name": p.first_name, "last_name": p.last_name, "middle_name": p.middle_name, "gender": "M",
                 "child_order": 0, "key": p.key, "birth_date": p.birth_date, "death_date": p.death_date,
-                "father": p.father_id, "mother": p.mother_id, **extra}
+                "father": p.father_id, "mother": p.mother_id, **({} if p.is_living else {"is_deceased": "on"}), **extra}
         return self.client.post(reverse("tree:person_edit", args=["demo", p.key]), data), p
+
+    def test_deceased_checkbox_controls_death_fields(self):
+        p = Person.objects.get(family=self.family, key="nikolay-1925")
+        self.login(self.editor)
+        r = self.client.get(reverse("tree:person_edit", args=["demo", p.key]))
+        self.assertRegex(r.content.decode(), r'<input type="checkbox" name="is_deceased"[^>]* checked')
+        self.assertNotContains(r, 'name="is_living"')
+        self.assertContains(r, "data-death")
+        # сняли галочку — живой, сведения о смерти не сохраняются, даже если пришли
+        r, _ = self.edit_person(is_deceased="", death_place="Москва", burial_place="Москва")
+        self.assertEqual(r.status_code, 302, r.content[:3000])
+        p.refresh_from_db()
+        self.assertTrue(p.is_living)
+        self.assertEqual((p.death_date, p.death_place, p.burial_place), ("", None, None))
+        # отметили — умерший с датой и местом
+        r, _ = self.edit_person(is_deceased="on", death_date="1990", death_place="Москва")
+        self.assertEqual(r.status_code, 302, r.content[:3000])
+        p.refresh_from_db()
+        self.assertFalse(p.is_living)
+        self.assertEqual((p.death_date, p.death_place.name), ("1990", "Москва"))
 
     def test_form_picks_existing_place_or_creates_new(self):
         n = Place.objects.filter(family=self.family).count()
