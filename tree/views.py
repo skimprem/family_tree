@@ -233,6 +233,9 @@ def kinship_between(family, a, b, graph=None):
             break
     graph = graph or kinship.family_graph(family)
     lines = kinship.relations(graph, a.pk, b.pk)
+    if not lines and not spouse:
+        unions = family.partnerships.values_list("person1_id", "person2_id", "divorced")
+        lines = kinship.in_law(graph, list(unions), a.pk, b.pk)
     if lines:
         ids = {i for r in lines for i in r["path"] + r["ancestors"]}
         people = family.people.select_related("avatar").in_bulk(ids)
@@ -243,7 +246,7 @@ def kinship_between(family, a, b, graph=None):
             # по родству старше, а по годам моложе (или наоборот) — тут чаще всего и путаются
             ya, yb = (a.birth.year if a.birth else None), (b.birth.year if b.birth else None)
             r["age_note"] = ""
-            if ya and yb and r["a"] != r["b"]:
+            if ya and yb and r["a"] != r["b"] and r.get("kind") != "inlaw":
                 diff = yb - ya   # > 0 — b моложе
                 if r["a"] > r["b"] and diff > 0:
                     r["age_note"] = f"По годам моложе на {diff} {_years(diff)}, но по родству — из старшего поколения."

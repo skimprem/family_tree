@@ -29,6 +29,7 @@
   <div class="kin-pair">{% include "tree/_person_chip.html" with p=b %}<span class="kin-term">{{ kin.spouse }}</span><span class="muted">для</span>{% include "tree/_person_chip.html" with p=a %}</div>
   {% endif %}
   {% for r in kin.lines %}
+  {% if forloop.first and r.kind == "inlaw" %}<p class="small muted">Родство через брак — свойство.</p>{% endif %}
   {% if not forloop.first %}<h2 class="kin-also">{% if forloop.counter == 2 %}Связаны ещё и так{% endif %}</h2>{% endif %}
   <div class="kin-pair">{% include "tree/_person_chip.html" with p=b %}<span class="kin-term">{{ r.term }}</span><span class="muted">для</span>{% include "tree/_person_chip.html" with p=a %}</div>
   {% if r.aliases %}<p class="small muted kin-alias">Иначе говорят: {{ r.aliases|join:", " }}.</p>{% endif %}
@@ -42,9 +43,8 @@
     Поколений от {% if r.common|length > 1 %}них{% else %}него{% endif %}: {{ r.a }} и {{ r.b }}.</p>{% endif %}
   {% endfor %}
   {% if not kin.spouse and not kin.lines %}
-  <p>Кровного родства в древе не найдено: у них нет общих предков среди записанных людей.</p>
-  <p class="small muted">Родство через браки (тёща, деверь, золовка…) появится позже. Если общие предки есть, но не внесены, —
-    добавьте их, и родство посчитается само.</p>
+  <p>Родства в древе не найдено: у них нет общих предков и они не связаны через браки среди записанных людей.</p>
+  <p class="small muted">Если общие предки или супруги есть, но не внесены, — добавьте их, и родство посчитается само.</p>
   {% endif %}
   <p class="small"><a href="{% url 'tree:tree' family.slug %}?focus={{ b.key }}">Показать в древе</a></p>
 </div>

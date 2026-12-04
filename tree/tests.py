@@ -7,6 +7,7 @@ from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models import Q
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
@@ -904,8 +905,9 @@ class KinshipTests(Base):
         Membership.objects.filter(user=self.viewer).update(person=self.person)
         r = self.client.get(Person.objects.get(key="mariya-1928").get_absolute_url())
         self.assertContains(r, "Кем приходится вам: <b>двоюродная бабушка</b>")
-        r = self.client.get(Person.objects.get(key="irina-1957").get_absolute_url())
-        self.assertContains(r, "Кровного родства с вами в древе не найдено")
+        stranger = Person.objects.create(family=self.family, first_name="Чужой", gender="M")
+        r = self.client.get(stranger.get_absolute_url())
+        self.assertContains(r, "Родства с вами в древе не найдено")
         self.login(self.stranger)
         self.assertEqual(self.client.get(url).status_code, 404)
 
@@ -917,3 +919,71 @@ class KinshipTests(Base):
         r = self.client.get(reverse("tree:kinship", args=["demo"]) + f"?a=aleksey-1988&b={uncle.key}")
         self.assertContains(r, "дядя")
         self.assertContains(r, "моложе на 2 года, но по родству — из старшего поколения")
+
+
+class InLawTests(Base):
+    def p(self, key):
+        return Person.objects.get(family=self.family, key=key)
+
+    def rel(self, a, b):
+        from .kinship import family_graph, in_law
+        self.graph = family_graph(self.family)
+        self.unions = list(Partnership.objects.filter(family=self.family).values_list(
+            "person1_id", "person2_id", "divorced"))
+        r = in_law(self.graph, self.unions, self.p(a).pk, self.p(b).pk)
+        return (r[0]["term"], r[0]["back"]) if r else None
+
+    def test_genitive(self):
+        from .kinship import genitive
+        for nom, gen in (("двоюродный брат", "двоюродного брата"), ("прабабушка", "прабабушки"),
+                         ("внучатая племянница", "внучатой племянницы"), ("родная сестра", "родной сестры"),
+                         ("праправнук", "праправнука"), ("тётя", "тёти"), ("дочь", "дочери")):
+            self.assertEqual(genitive(nom), gen)
+
+    def test_demo(self):
+        # Елена — жена Алексея; Сергей и Ольга — его родители, Анна — сестра, Дмитрий — брат по отцу,
+        # Ирина — другая жена Сергея, Валентина — бабушка, Мария — двоюродная бабушка
+        cases = {("elena-1990", "sergey-1955"): ("свёкор", "невестка"),
+                 ("elena-1990", "olga-1958"): ("свекровь", "невестка"),
+                 ("elena-1990", "anna-1991"): ("золовка", "невестка"),
+                 ("elena-1990", "dmitriy-1980"): ("деверь", "невестка"),
+                 ("aleksey-1988", "irina-1957"): ("бывшая жена отца", "сын бывшего мужа"),  # развод
+                 ("valentina-1930", "elena-1990"): ("жена внука", "бабушка мужа"),
+                 ("mariya-1928", "elena-1990"): ("жена внучатого племянника", "двоюродная бабушка мужа"),
+                 ("olga-1958", "irina-1957"): ("бывшая жена мужа", "жена бывшего мужа")}
+        for (a, b), want in cases.items():
+            self.assertEqual(self.rel(a, b), want, (a, b))
+        # без развода — мачеха и пасынок
+        irina = self.p("irina-1957")
+        Partnership.objects.filter(Q(person1=irina) | Q(person2=irina)).update(divorced=False)
+        self.assertEqual(self.rel("aleksey-1988", "irina-1957"), ("мачеха", "пасынок"))
+
+    def test_wife_side_and_two_marriages(self):
+        F = self.family
+        elena = self.p("elena-1990")
+        dad = Person.objects.create(family=F, first_name="Отец Елены", gender="M")
+        mom = Person.objects.create(family=F, first_name="Мать Елены", gender="F")
+        sis = Person.objects.create(family=F, first_name="Сестра Елены", gender="F", father=dad, mother=mom)
+        bro = Person.objects.create(family=F, first_name="Брат Елены", gender="M", father=dad, mother=mom)
+        sis_husband = Person.objects.create(family=F, first_name="Муж сестры", gender="M")
+        elena.father, elena.mother = dad, mom
+        elena.save()
+        Partnership.objects.create(family=F, person1=sis_husband, person2=sis)
+        Partnership.objects.create(family=F, person1=dad, person2=mom)
+        self.assertEqual(self.rel("aleksey-1988", dad.key), ("тесть", "зять"))
+        self.assertEqual(self.rel("aleksey-1988", mom.key), ("тёща", "зять"))
+        self.assertEqual(self.rel("aleksey-1988", bro.key), ("шурин", "зять"))
+        self.assertEqual(self.rel("aleksey-1988", sis.key), ("свояченица", "зять"))
+        self.assertEqual(self.rel("aleksey-1988", sis_husband.key), ("свояк", "свояк"))
+        self.assertEqual(self.rel("sergey-1955", dad.key), ("сват", "сват"))
+        self.assertEqual(self.rel("olga-1958", mom.key), ("сватья", "сватья"))
+        self.assertEqual(self.rel("sergey-1955", bro.key), ("брат невестки", "отец зятя"))
+
+    def test_page_and_card(self):
+        self.login(self.viewer)
+        r = self.client.get(reverse("tree:kinship", args=["demo"]) + "?a=elena-1990&b=olga-1958")
+        self.assertContains(r, "свекровь")
+        self.assertContains(r, "свойство")
+        Membership.objects.filter(user=self.viewer).update(person=self.p("elena-1990"))
+        r = self.client.get(self.p("sergey-1955").get_absolute_url())
+        self.assertContains(r, "Кем приходится вам: <b>свёкор</b>")

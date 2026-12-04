@@ -157,8 +157,218 @@ def family_graph(family):
 
 
 def step_label(people, prev, cur):
-    """Кем cur приходится prev в цепочке: отец/мать (вверх) или сын/дочь (вниз)."""
+    """Кем cur приходится prev в цепочке: отец/мать (вверх), сын/дочь (вниз) или муж/жена."""
     g = people[cur][2]
     if cur in people[prev][:2]:
         return _pick(g, "отец", "мать")
-    return _pick(g, "сын", "дочь")
+    if prev in people[cur][:2]:
+        return _pick(g, "сын", "дочь")
+    return _spouse(g)
+
+
+# ---------------------------------------------------------------- свойство: родство через браки
+
+# родительный падеж существительных из названий родства
+NOUN_GEN = {
+    "сын": "сына", "дочь": "дочери", "внук": "внука", "внучка": "внучки", "отец": "отца", "мать": "матери",
+    "дедушка": "дедушки", "бабушка": "бабушки", "брат": "брата", "сестра": "сестры", "дядя": "дяди",
+    "тётя": "тёти", "племянник": "племянника", "племянница": "племянницы", "муж": "мужа", "жена": "жены",
+    "супруг(а)": "супруга(и)", "тесть": "тестя", "тёща": "тёщи", "свёкор": "свёкра", "свекровь": "свекрови",
+    "шурин": "шурина", "свояченица": "свояченицы", "деверь": "деверя", "золовка": "золовки",
+    "пасынок": "пасынка", "падчерица": "падчерицы", "невестка": "невестки", "зять": "зятя",
+    "мачеха": "мачехи", "отчим": "отчима", "сват": "свата", "сватья": "сватьи", "свояк": "свояка",
+}
+
+
+ADJ_GEN = {"бывший": "бывшего", "бывшая": "бывшей", "бывший(ая)": "бывшего(ей)"}
+
+
+def genitive(phrase):
+    """«двоюродный брат» → «двоюродного брата», «прабабушка» → «прабабушки». Только для наших названий."""
+    out = []
+    for w in phrase.split():
+        if w in ADJ_GEN:
+            w = ADJ_GEN[w]
+        elif w.endswith(("ый", "ой")):
+            w = w[:-2] + "ого"
+        elif w.endswith("ая"):
+            w = w[:-2] + "ой"
+        else:
+            core = w
+            while core.startswith("пра") and core not in NOUN_GEN:
+                core = core[3:]
+            if core in NOUN_GEN:
+                w = w[:len(w) - len(core)] + NOUN_GEN[core]
+        out.append(w)
+    return " ".join(out)
+
+
+def _spouse(g):
+    return {"M": "муж", "F": "жена"}.get(g, "супруг(а)")
+
+
+class Name:
+    """Название родства в именительном и родительном падеже (для составных: «брат жены»)."""
+
+    def __init__(self, nom, gen=None, aliases=()):
+        self.nom, self.gen, self.aliases = nom, gen or genitive(nom), list(aliases)
+
+    def __repr__(self):
+        return f"Name({self.nom!r})"
+
+
+def blood_map(people, pid):
+    """Все кровные родственники pid: {x: (a, b)} — поколений от pid и от x до ближайшего общего предка."""
+    up, _ = _up(people, pid)
+    children = {}
+    for x, (f, m, _) in people.items():
+        for par in (f, m):
+            if par:
+                children.setdefault(par, []).append(x)
+    out = {}
+    for anc, a in sorted(up.items(), key=lambda kv: kv[1]):
+        depth, queue = {anc: 0}, deque([anc])
+        while queue:
+            x = queue.popleft()
+            if x not in out or a + depth[x] < sum(out[x]):
+                out[x] = (a, depth[x])
+            for c in children.get(x, ()):
+                if c not in depth:
+                    depth[c] = depth[x] + 1
+                    queue.append(c)
+    return out
+
+
+def _blood_name(ab, g):
+    name, aliases = term(ab[0], ab[1], g)
+    return Name(name, aliases=aliases)
+
+
+def _ex(g):
+    return {"M": "бывший", "F": "бывшая"}.get(g, "бывший(ая)")
+
+
+def _spouse_word(g, ex=False):
+    """«жена», «бывший муж»."""
+    return (_ex(g) + " " if ex else "") + _spouse(g)
+
+
+def _spouse_relative(ab, g_spouse, g, ex=False):
+    """Кровный родственник супруга: ab — (поколения супруга, поколения родственника), g — пол родственника.
+    ex — брак расторгнут: «бывший тесть», «сын бывшей жены»."""
+    if g_spouse == "F":
+        special = {(1, 0): ("тесть", "тёща"), (1, 1): ("шурин", "свояченица")}.get(ab)
+    elif g_spouse == "M":
+        special = {(1, 0): ("свёкор", "свекровь"), (1, 1): ("деверь", "золовка")}.get(ab)
+    else:
+        special = None
+    if ab == (0, 1):
+        special = None if ex else ("пасынок", "падчерица")
+    if special:
+        nom = _pick(g, *special)
+        return Name(f"{_ex(g)} {nom}" if ex and g in "MF" else nom)
+    base, tail = _blood_name(ab, g), genitive(_spouse_word(g_spouse, ex))
+    return Name(f"{base.nom} {tail}", f"{base.gen} {tail}")
+
+
+def _relative_spouse(ab, g_rel, g, ex=False):
+    """Супруг(а) кровного родственника: ab — (поколения от меня, поколения родственника), g — пол супруга.
+    ex — брак расторгнут: «бывший зять», «бывшая жена отца» (не «мачеха»)."""
+    special = {(0, 1): ("зять", "невестка"), (1, 1): ("зять", "невестка"),
+               (1, 0): ("отчим", "мачеха"), (2, 1): ("дядя", "тётя")}.get(ab)
+    if ex and ab in ((1, 0), (2, 1)):
+        special = None
+    rel = _blood_name(ab, g_rel)
+    if special:
+        nom = _pick(g, *special)
+        if ex and g in "MF":
+            return Name(f"{_ex(g)} {nom}")
+        aliases = ["сноха"] if ab == (0, 1) and g == "F" else []
+        if ab == (2, 1):
+            aliases = [f"{_spouse(g)} {rel.gen}"]
+        return Name(nom, aliases=aliases)
+    word = _spouse_word(g, ex)
+    return Name(f"{word} {rel.gen}", f"{genitive(word)} {rel.gen}")
+
+
+def _name_one(people, ba, bb, a, b, x, y, ex=False):
+    """Кем b приходится a, если a ~ x (кровь) = y (брак, ex — расторгнут) ~ b (кровь)."""
+    g = lambda pid: people[pid][2]  # noqa: E731
+    ax = ba[x]                       # (от a, от x)
+    yb = bb[y][::-1]                 # (от y, от b)
+    if x == a:
+        return _spouse_relative(yb, g(y), g(b), ex)
+    if y == b:
+        return _relative_spouse(ax, g(x), g(b), ex)
+    if ax == (0, 1) and yb == (1, 0):
+        nom = _pick(g(b), "сват", "сватья")
+        return Name(f"{_ex(g(b))} {nom}" if ex and g(b) in "MF" else nom)
+    via = _relative_spouse(ax, g(x), g(y), ex)  # кем y приходится a: невестка, жена внука…
+    base = _blood_name(yb, g(b))
+    return Name(f"{base.nom} {via.gen}", f"{base.gen} {via.gen}")
+
+
+def _name_two(people, bs, a, s, r, b, ex_as=False, ex_rb=False):
+    """Кем b приходится a, если a = s (брак) ~ r (кровь) = b (брак): свояк, жена деверя, муж золовки…"""
+    g = lambda pid: people[pid][2]  # noqa: E731
+    if s == r:                                  # другая жена того же мужа
+        other = _ex(g(b)) + " " if ex_rb else "" if ex_as else {"M": "другой ", "F": "другая "}.get(g(b), "другой(ая) ")
+        return Name(f"{other}{_spouse(g(b))} {genitive(_spouse_word(g(s), ex_as))}")
+    sr = bs[r]
+    if sr == (1, 1) and g(s) == g(r) == "F" and g(a) == g(b) == "M":
+        return Name("бывший свояк" if ex_as or ex_rb else "свояк")
+    rname = _spouse_relative(sr, g(s), g(r), ex_as)
+    word = _spouse_word(g(b), ex_rb)
+    return Name(f"{word} {rname.gen}", f"{genitive(word)} {rname.gen}")
+
+
+def in_law(people, unions, a_id, b_id, limit=3):
+    """Родство через браки (если кровного нет). unions — [(p, q, развод)], пары супругов.
+    Возвращает линии как relations(): term, aliases, back, back_aliases, path (цепочка с супругами)."""
+    if a_id not in people or b_id not in people:
+        return []
+    unions = [(u[0], u[1], bool(u[2]) if len(u) > 2 else False) for u in unions]
+    spouses, divorced = {}, set()
+    for p, q, div in unions:
+        spouses.setdefault(p, set()).add(q)
+        spouses.setdefault(q, set()).add(p)
+        if div:
+            divorced.add(frozenset((p, q)))
+    ex = lambda p, q: frozenset((p, q)) in divorced  # noqa: E731
+    ba, bb = blood_map(people, a_id), blood_map(people, b_id)
+
+    def path(x, y):
+        return relations(people, x, y)[0]["path"]
+
+    found = []          # (цена, название, обратное, цепочка)
+    for p, q, _ in unions:
+        for x, y in ((p, q), (q, p)):
+            if x in ba and y in bb and (x, y) != (a_id, b_id):
+                cost = sum(ba[x]) + sum(bb[y]) + 1
+                found.append((cost, lambda x=x, y=y: (_name_one(people, ba, bb, a_id, b_id, x, y, ex(x, y)),
+                                                      _name_one(people, bb, ba, b_id, a_id, y, x, ex(x, y)),
+                                                      path(a_id, x) + path(y, b_id))))
+    if not found:
+        for s in spouses.get(a_id, ()):
+            bs = blood_map(people, s)
+            for r in spouses.get(b_id, ()):
+                if r in bs and r != a_id and s != b_id:
+                    br = blood_map(people, r)
+                    found.append((sum(bs[r]) + 2, lambda s=s, r=r, bs=bs, br=br: (
+                        _name_two(people, bs, a_id, s, r, b_id, ex(a_id, s), ex(r, b_id)),
+                        _name_two(people, br, b_id, r, s, a_id, ex(r, b_id), ex(a_id, s)),
+                        [a_id] + path(s, r) + [b_id])))
+    if not found:
+        return []
+    best = min(c for c, _ in found)
+    out, seen = [], set()
+    for cost, make in sorted(found, key=lambda t: t[0]):
+        if cost > best + 1 or len(out) >= limit:
+            break
+        name, back, chain = make()
+        if name.nom in seen:
+            continue
+        seen.add(name.nom)
+        out.append({"kind": "inlaw", "term": name.nom, "aliases": name.aliases,
+                    "back": back.nom, "back_aliases": back.aliases, "path": chain, "ancestors": [], "a": 0, "b": 0})
+    return out
