@@ -987,3 +987,29 @@ class InLawTests(Base):
         Membership.objects.filter(user=self.viewer).update(person=self.p("elena-1990"))
         r = self.client.get(self.p("sergey-1955").get_absolute_url())
         self.assertContains(r, "Кем приходится вам: <b>свёкор</b>")
+
+
+class KinshipTreeModeTests(Base):
+    def test_json_for_tree(self):
+        self.login(self.viewer)
+        url = reverse("tree:kinship", args=["demo"])
+        data = self.client.get(url + "?a=aleksey-1988&b=mariya-1928", HTTP_ACCEPT="application/json").json()
+        line = data["lines"][0]
+        self.assertEqual((line["term"], line["back"], line["kind"]), ("двоюродная бабушка", "внучатый племянник", "blood"))
+        keys = dict(Person.objects.filter(family=self.family).values_list("pk", "key"))
+        self.assertEqual([keys[i] for i in line["path"]],
+                         ["aleksey-1988", "sergey-1955", "nikolay-1925", "fedor-1898", "mariya-1928"])
+        data = self.client.get(url + "?a=aleksey-1988&b=elena-1990", HTTP_ACCEPT="application/json").json()
+        self.assertEqual(data["lines"][0]["term"], "жена")
+        data = self.client.get(url + "?a=elena-1990&b=olga-1958", HTTP_ACCEPT="application/json").json()
+        self.assertEqual((data["lines"][0]["term"], data["lines"][0]["kind"]), ("свекровь", "inlaw"))
+        self.assertEqual(self.client.get(url + "?a=nope", HTTP_ACCEPT="application/json").json()["lines"], [])
+
+    def test_tree_page_has_mode(self):
+        self.login(self.viewer)
+        Membership.objects.filter(user=self.viewer).update(person=self.person)
+        r = self.client.get(reverse("tree:tree", args=["demo"]))
+        self.assertContains(r, 'id="kin-toggle"')
+        self.assertContains(r, f'data-me-id="{self.person.pk}"')
+        r = self.client.get(reverse("tree:kinship", args=["demo"]) + "?a=aleksey-1988&b=mariya-1928")
+        self.assertContains(r, "kin=aleksey-1988,mariya-1928")

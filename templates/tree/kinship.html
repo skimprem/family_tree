@@ -46,7 +46,7 @@
   <p>Родства в древе не найдено: у них нет общих предков и они не связаны через браки среди записанных людей.</p>
   <p class="small muted">Если общие предки или супруги есть, но не внесены, — добавьте их, и родство посчитается само.</p>
   {% endif %}
-  <p class="small"><a href="{% url 'tree:tree' family.slug %}?focus={{ b.key }}">Показать в древе</a></p>
+  <p class="small"><a href="{% url 'tree:tree' family.slug %}?focus={{ b.key }}&amp;kin={{ a.key }},{{ b.key }}">Показать цепочку на древе</a></p>
 </div>
 {% endif %}
 {% endblock %}

@@ -13,6 +13,8 @@
     up: +(localStorage.getItem("tree-up") || 4), down: +(localStorage.getItem("tree-down") || 3),
     canEdit: false, t: { x: 0, y: 0, k: 1 },
     orig: localStorage.getItem("tree-orig") === "1",  // имена в оригинале (где они заданы)
+    kin: null,         // режим «Родство»: { a, b, lines, path, saved }
+    placed: new Map(), // id → {x, y} карточек, нарисованных сейчас
   };
   // Подписи с учётом переключателя «в оригинале»; если оригинала нет — обычное написание
   const nm = (p) => (state.orig && p.oname) || p.name;
@@ -26,8 +28,8 @@
   svg.innerHTML = `<defs><clipPath id="clip-circle" clipPathUnits="objectBoundingBox"><circle cx=".5" cy=".5" r=".5"/></clipPath></defs>`;
   const viewport = el("g");
   viewport.style.transformOrigin = "0 0";
-  const linksG = el("g"), cardsG = el("g");
-  viewport.append(linksG, cardsG);
+  const linksG = el("g"), kinG = el("g", { class: "kin-layer" }), cardsG = el("g");
+  viewport.append(linksG, kinG, cardsG);
   svg.append(viewport);
   wrap.prepend(svg);
   const panel = wrap.querySelector(".tree-panel");
@@ -48,6 +50,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   // ---------- данные ----------
+  const kinParam = new URLSearchParams(location.search).get("kin");   // читаем до первой отрисовки: она меняет URL
   fetch(wrap.dataset.src, { headers: { Accept: "application/json" } })
     .then((r) => r.json())
     .then((data) => {
@@ -73,6 +76,12 @@
         });
       }
       if (state.focus) render(true);
+      // ?kin=a,b — открыть сразу с подсвеченной цепочкой (ссылка со страницы «Родство»)
+      if (kinParam) {
+        const byKey = new Map([...state.people.values()].map((p) => [p.key, p.id]));
+        const [ka, kb] = kinParam.split(",").map((k) => byKey.get(k));
+        if (ka) { kinStart(ka); if (kb) kinPick(kb); }
+      }
     });
   function push(map, k, v) { (map.get(k) || map.set(k, []).get(k)).push(v); }
   const kids = (id) => state.children.get(id) || [];
@@ -316,14 +325,19 @@
     clearTimeout(centerTimer);
     linksG.replaceChildren();
     cardsG.replaceChildren();
+    state.placed.clear();
     if (!state.focus) return;
     if (state.view === "fan") drawFan();
     else {
       const out = layoutTree();
       for (const l of out.links) linksG.append(el("path", { d: l.d, class: "link " + (l.cls || "") }));
-      for (const c of out.cards) cardsG.append(drawCard(c));
+      for (const c of out.cards) {
+        cardsG.append(drawCard(c));
+        if (!state.placed.has(c.id)) state.placed.set(c.id, { x: c.x, y: c.y });
+      }
       fitTexts(W - 78);
     }
+    drawKin();
     document.querySelectorAll("#view-seg button").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
     upSel.disabled = state.view === "descendants";
     downSel.disabled = state.view === "fan";
@@ -331,8 +345,10 @@
     const url = new URL(location.href);
     url.searchParams.set("focus", p.key);
     url.searchParams.set("view", state.view);
+    if (state.kin) url.searchParams.set("kin", [state.kin.a, state.kin.b].filter(Boolean).map((id) => state.people.get(id).key).join(","));
+    else url.searchParams.delete("kin");
     history.replaceState(null, "", url);
-    showPanel(p);
+    if (state.kin) kinPanel(); else showPanel(p);
     if (fit) fitView(false);
     else if (anchor && state.view !== "fan" && keepUnder(state.focus, anchor)) {
       // карточка осталась под курсором — сдвигаем к центру чуть позже (успеет второй клик)
@@ -465,6 +481,7 @@
     if (!card) return;
     const id = Number(go ? go.dataset.go : card.dataset.id);
     if (!state.people.has(id)) return;
+    if (state.kin && !go) return kinPick(id);
     const now = Date.now();
     if (!go && lastClick.id === id && now - lastClick.t < 500) {
       location.href = state.people.get(id).url;
@@ -489,6 +506,7 @@
   document.getElementById("view-seg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-view]");
     if (!b || !state.focus) return;
+    if (state.kin && b.dataset.view === "fan") { state.kin.saved = null; kinStop(); }
     state.view = b.dataset.view;
     render(true);
   });
@@ -499,6 +517,167 @@
       if (state.focus) render(true);
     });
   }
+
+  // ---------- режим «Родство»: два человека, название и подсвеченная цепочка ----------
+  const kinBtn = document.getElementById("kin-toggle");
+  function kinStart(a) {
+    if (!state.kin) {
+      state.kin = { a: null, b: null, lines: null, path: [], saved: { focus: state.focus, view: state.view, down: state.down } };
+      if (state.view === "fan") state.view = "hourglass";
+    }
+    const me = Number(wrap.dataset.meId) || null;
+    Object.assign(state.kin, { a: a ?? (me && state.people.has(me) ? me : null), b: null, lines: null, path: [] });
+    kinBtn.classList.add("on");
+    render(false);
+  }
+  function kinStop() {
+    const saved = state.kin && state.kin.saved;
+    state.kin = null;
+    kinBtn.classList.remove("on");
+    kinG.replaceChildren();
+    if (saved) {
+      Object.assign(state, saved);
+      downSel.value = state.down;
+    }
+    render(true);
+  }
+  function kinPick(id) {
+    const k = state.kin;
+    if (!k.a || id === k.a) {
+      Object.assign(k, { a: id, b: null, lines: null, path: [] });
+      return render(false);
+    }
+    Object.assign(k, { b: id, lines: null, path: [] });
+    drawKin();
+    kinPanel();
+    const key = (x) => encodeURIComponent(state.people.get(x).key);
+    fetch(`${wrap.dataset.kinUrl}?a=${key(k.a)}&b=${key(id)}`, { headers: { Accept: "application/json" } })
+      .then((r) => r.json())
+      .then((data) => {
+        if (state.kin !== k || k.b !== id) return;      // пока ждали, выбрали другого
+        k.lines = data.lines;
+        k.url = data.url;
+        k.path = (data.lines[0] && data.lines[0].path.filter((x) => state.people.has(x))) || [];
+        kinShow();
+      })
+      .catch(() => { k.lines = []; k.error = true; kinPanel(); });
+  }
+  // уровень поколения по цепочке: вверх к родителю +1, вниз к ребёнку −1, к супругу 0
+  function kinLevels(path) {
+    const lev = [0];
+    for (let i = 1; i < path.length; i++) {
+      const prev = state.people.get(path[i - 1]), cur = path[i];
+      const step = prev.f === cur || prev.m === cur ? 1 : [state.people.get(cur).f, state.people.get(cur).m].includes(path[i - 1]) ? -1 : 0;
+      lev.push(lev[i - 1] + step);
+    }
+    return lev;
+  }
+  // показать цепочку: если не вся на экране — «потомки» от старшего в цепочке, с нужным числом поколений
+  function kinShow() {
+    const path = state.kin.path;
+    if (path.length && !path.every((id) => state.placed.has(id))) {
+      const lev = kinLevels(path);
+      const order = path.map((id, i) => ({ id, l: lev[i] })).sort((x, y) => y.l - x.l);
+      const keep = { focus: state.focus, view: state.view, down: state.down };
+      let best = null;
+      for (const { id, l } of order) {
+        state.focus = id;
+        state.view = "descendants";
+        state.down = Math.min(9, Math.max(1, l - Math.min(...lev)));
+        const ids = new Set(layoutTree().cards.map((c) => c.id));
+        const n = path.filter((x) => ids.has(x)).length;
+        if (!best || n > best.n) best = { n, focus: id, down: state.down };
+        if (n === path.length) break;
+      }
+      Object.assign(state, keep);
+      if (best && best.n > path.filter((x) => state.placed.has(x)).length) {
+        Object.assign(state, { focus: best.focus, view: "descendants", down: best.down });
+        downSel.value = state.down;
+      }
+    }
+    render(false);
+    kinFit();
+  }
+  function kinFit() {
+    const pts = state.kin.path.map((id) => state.placed.get(id)).filter(Boolean);
+    if (pts.length < 2) return;
+    const x0 = Math.min(...pts.map((p) => p.x)), x1 = Math.max(...pts.map((p) => p.x)) + W;
+    const y0 = Math.min(...pts.map((p) => p.y)), y1 = Math.max(...pts.map((p) => p.y)) + H;
+    const r = wrap.getBoundingClientRect();
+    // справа панель (на широком экране) или снизу (на телефоне) — центрируем в оставшейся части
+    const side = panel && !panel.hidden && r.width > 760 ? panel.offsetWidth + 24 : 0;
+    const bottom = panel && !panel.hidden && !side ? panel.offsetHeight + 16 : 0;
+    const w = r.width - side, h = r.height - bottom;
+    const k = Math.max(0.2, Math.min(1.1, w / (x1 - x0 + 80), h / (y1 - y0 + 80)));
+    state.t = { k, x: w / 2 - ((x0 + x1) / 2) * k, y: h / 2 - ((y0 + y1) / 2) * k };
+    apply(true);
+  }
+  function drawKin() {
+    kinG.replaceChildren();
+    const k = state.kin;
+    cardsG.classList.toggle("kin-dim", !!(k && k.path.length));
+    if (kinBtn) kinBtn.classList.toggle("on", !!k);
+    if (!k) return;
+    const on = new Set(k.path);
+    for (const card of cardsG.querySelectorAll(".pcard")) {
+      const id = Number(card.dataset.id);
+      card.classList.toggle("kin-a", id === k.a);
+      card.classList.toggle("kin-b", id === k.b);
+      card.classList.toggle("kin-on", on.has(id) || id === k.a || id === k.b);
+    }
+    // линия цепочки: родитель → ребёнок по «шине», супруги — по горизонтали
+    for (let i = 1; i < k.path.length; i++) {
+      const p = state.placed.get(k.path[i - 1]), q = state.placed.get(k.path[i]);
+      if (!p || !q) continue;
+      let d;
+      if (Math.abs(p.y - q.y) < 1) {
+        const [l, r] = p.x < q.x ? [p, q] : [q, p];
+        d = `M${l.x + W} ${l.y + H / 2}H${r.x}`;
+      } else {
+        const [u, w] = p.y < q.y ? [p, q] : [q, p];
+        const mid = w.y - VG / 2;
+        d = `M${u.x + W / 2} ${u.y + H}V${mid}H${w.x + W / 2}V${w.y}`;
+      }
+      kinG.append(el("path", { d, class: "kin-line" }));
+    }
+  }
+  function kinPanel() {
+    if (!panel) return;
+    const k = state.kin, P = (id) => state.people.get(id);
+    const name = (id) => `<b>${esc([P(id).name, P(id).surname].filter(Boolean).join(" ") || P(id).full)}</b>`;
+    let body;
+    if (!k.a) body = `<p>Нажмите на первого человека.</p>`;
+    else if (!k.b) body = `<p>${name(k.a)}</p><p class="muted small">Теперь нажмите на второго.</p>`;
+    else if (!k.lines) body = `<p class="muted">Считаем…</p>`;
+    else if (!k.lines.length) body = `<p>${name(k.a)}</p><p>${name(k.b)}</p><p class="muted">${k.error ? "Не удалось посчитать — проверьте связь." : "Родства между ними в древе не найдено."}</p>`;
+    else {
+      const l = k.lines[0];
+      const also = (xs) => (xs && xs.length ? `<div class="small muted">иначе: ${esc(xs.join(", "))}</div>` : "");
+      const hidden = k.path.filter((id) => !state.placed.has(id)).length;
+      body = `<p class="small muted">Кем приходятся друг другу:</p>
+        <p>${name(k.b)} — <span class="kin-term">${esc(l.term)}</span></p>${also(l.aliases)}
+        <p>${name(k.a)} — <span class="kin-term">${esc(l.back)}</span></p>${also(l.back_aliases)}
+        ${l.age_note ? `<p class="small">${esc(l.age_note)}</p>` : ""}
+        ${hidden ? `<p class="small muted">Часть цепочки не помещается в одно древо — она есть на странице «Подробнее».</p>` : ""}
+        ${k.lines.length > 1 ? `<p class="small muted">Есть и другие линии родства — на странице «Подробнее».</p>` : ""}`;
+    }
+    panel.innerHTML = `<div class="card kin-panel"><button class="close" title="Выйти из режима «Родство»">×</button>
+      <div class="kin-panel-h">Родство</div>${body}
+      <div class="row" style="gap:.3rem;margin-top:.4rem">
+        ${k.b && k.url ? `<a class="btn small primary" href="${esc(k.url)}">Подробнее</a>` : ""}
+        ${k.a && k.b ? `<button type="button" class="btn small" data-kin="swap" title="Поменять местами">⇄</button>` : ""}
+        ${k.a ? `<button type="button" class="btn small" data-kin="reset">Выбрать заново</button>` : ""}
+      </div>
+      ${k.a && k.b ? `<div class="small muted" style="margin-top:.4rem">Нажмите на другого человека — сравним с первым.</div>` : ""}</div>`;
+    panel.hidden = false;
+    panel.querySelector(".close").onclick = kinStop;
+    panel.querySelectorAll("[data-kin]").forEach((b) => (b.onclick = () => {
+      if (b.dataset.kin === "swap") { const { a, b: bb } = k; k.a = bb; kinPick(a); }
+      else { Object.assign(k, { a: null, b: null, lines: null, path: [] }); render(false); }
+    }));
+  }
+  if (kinBtn) kinBtn.addEventListener("click", () => (state.kin ? kinStop() : kinStart()));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.kin && document.activeElement !== search) kinStop(); });
 
   // ---------- поиск ----------
   const search = document.getElementById("tree-search");

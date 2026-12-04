@@ -11,6 +11,7 @@
   </div>
   <label class="small muted" style="margin:0">Предки <select id="gen-up">{% for n in "123456789" %}<option{% if n == "4" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
   <label class="small muted" style="margin:0">Потомки <select id="gen-down">{% for n in "123456789" %}<option{% if n == "3" %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <div class="seg"><button id="kin-toggle" type="button" title="Выберите двух человек — покажем, кем они приходятся друг другу, и подсветим цепочку">Родство</button></div>
   <div class="seg"><button id="orig-toggle" type="button" hidden title="Показывать имена так, как они написаны в документах (где заданы)">Аа в оригинале</button></div>
   <div class="search-box"><input type="search" id="tree-search" placeholder="Найти человека…" autocomplete="off"><div class="search-results" hidden></div></div>
   <div class="spacer"></div>
@@ -34,7 +35,7 @@
 <div class="tree-wrap" id="tree"
      data-src="{% url 'tree:tree_json' family.slug %}"
      data-focus="{{ focus.pk|default:'' }}" data-view="{{ view }}"
-     data-new-url="{% url 'tree:person_new' family.slug %}" data-kin-url="{% url 'tree:kinship' family.slug %}" data-me="{{ my_person.key|default:'' }}">
+     data-new-url="{% url 'tree:person_new' family.slug %}" data-kin-url="{% url 'tree:kinship' family.slug %}" data-me="{{ my_person.key|default:'' }}" data-me-id="{{ my_person.pk|default:'' }}">
   {% if not focus %}
   <div class="tree-empty"><p class="muted">В древе пока никого нет.</p>
     {% if can_edit %}<a class="btn primary" href="{% url 'tree:person_new' family.slug %}">Добавить первого человека</a>{% endif %}</div>

@@ -272,6 +272,18 @@ def kinship_view(request, slug):
     found = {p.key: p for p in family.people.select_related("avatar").filter(key__in=[a_key, b_key])}
     a, b = found.get(a_key), found.get(b_key)
     kin = kinship_between(family, a, b) if a and b and a.pk != b.pk else None
+    if request.headers.get("Accept") == "application/json":
+        # для режима «Родство» на древе: названия и цепочка людей (id), ближайшая линия первой
+        lines = []
+        if kin and kin["spouse"]:
+            lines.append({"term": kin["spouse"], "back": kin["spouse_back"], "aliases": [], "back_aliases": [],
+                          "path": [a.pk, b.pk], "kind": "spouse"})
+        for r in (kin or {}).get("lines", []):
+            lines.append({"term": r["term"], "back": r["back"], "aliases": r["aliases"],
+                          "back_aliases": r["back_aliases"], "path": r["path"], "kind": r.get("kind", "blood"),
+                          "age_note": r.get("age_note", "")})
+        return JsonResponse({"a": a and a.pk, "b": b and b.pk, "lines": lines,
+                             "url": request.path + f"?a={a.key if a else ''}&b={b.key if b else ''}"})
     return render(request, "tree/kinship.html", {"a": a, "b": b, "kin": kin, "same": a and b and a.pk == b.pk})
 
 

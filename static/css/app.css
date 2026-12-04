@@ -412,3 +412,12 @@ html .family-map.leaflet-container { font-size: .85rem; }
 .kin-step::before { content: "→ "; }
 .kin-me { margin: .2rem 0 .3rem; }
 .kin-me b { color: var(--accent); }
+
+/* ---- режим «Родство» на древе ---- */
+.kin-layer .kin-line { fill: none; stroke: var(--focus); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.kin-dim .pcard:not(.kin-on) { opacity: .35; }
+.pcard.kin-a rect.box, .pcard.kin-b rect.box { stroke: var(--focus); stroke-width: 3.5; }
+.pcard.kin-on rect.box { stroke: var(--focus); stroke-width: 2; }
+.kin-panel .kin-panel-h { font-weight: 700; font-family: var(--font-head); margin-bottom: .3rem; }
+.kin-panel p { margin: .25rem 0; }
+.kin-panel .kin-term { font-weight: 700; color: var(--accent); }
